@@ -1,0 +1,452 @@
+[
+  {
+    "category": "Getting Started",
+    "children": [
+      {
+        "title": "Quickstart",
+        "permalink": "quickstart",
+        "contentPath": "./quickstart.md"
+      },
+      {
+        "title": "Installation",
+        "permalink": "installation",
+        "contentPath": "./installation.md"
+      },
+      {
+        "title": "UI Components",
+        "permalink": "ui-components",
+        "contentPath": "./ui_components.md"
+      }
+    ]
+  },
+  {
+    "category": "Essentials",
+    "children": [
+      {
+        "title": "Components",
+        "permalink": "components",
+        "contentPath": "./components.md"
+      },
+      {
+        "title": "Pages",
+        "permalink": "pages",
+        "contentPath": "./pages.md"
+      },
+      {
+        "title": "Properties",
+        "permalink": "properties",
+        "contentPath": "./properties.md"
+      },
+      {
+        "title": "Actions",
+        "permalink": "actions",
+        "contentPath": "./actions.md"
+      },
+      {
+        "title": "Forms",
+        "permalink": "forms",
+        "contentPath": "./forms.md"
+      },
+      {
+        "title": "Events",
+        "permalink": "events",
+        "contentPath": "./events.md"
+      },
+      {
+        "title": "Lifecycle Hooks",
+        "permalink": "lifecycle-hooks",
+        "contentPath": "./lifecycle_hooks.md"
+      },
+      {
+        "title": "Nesting Components",
+        "permalink": "nesting",
+        "contentPath": "./slots.md"
+      },
+      {
+        "title": "HTML Attributes",
+        "permalink": "html-attributes",
+        "contentPath": "./html_attributes.md"
+      }
+    ]
+  },
+  {
+    "category": "Testing",
+    "children": [
+      {
+        "title": "Component Testing",
+        "permalink": "testing",
+        "contentPath": "./testing.md"
+      },
+      {
+        "title": "Browser Testing",
+        "permalink": "browser-testing",
+        "contentPath": "./browser_testing.md"
+      }
+    ]
+  },
+  {
+    "category": "Features",
+    "children": [
+      {
+        "title": "Alpine",
+        "permalink": "alpine",
+        "contentPath": "./alpine.md"
+      },
+      {
+        "title": "Styles",
+        "permalink": "styles",
+        "contentPath": "./styles.md"
+      },
+      {
+        "title": "Navigate",
+        "permalink": "navigate",
+        "contentPath": "./navigate.md"
+      },
+      {
+        "title": "Islands",
+        "permalink": "islands",
+        "contentPath": "./islands.md"
+      },
+      {
+        "title": "Lazy Loading",
+        "permalink": "lazy",
+        "contentPath": "./lazy.md"
+      },
+      {
+        "title": "Loading States",
+        "permalink": "loading-states",
+        "contentPath": "./loading_states.md"
+      },
+      {
+        "title": "Validation",
+        "permalink": "validation",
+        "contentPath": "./validation.md"
+      },
+      {
+        "title": "File Uploads",
+        "permalink": "uploads",
+        "contentPath": "./uploads.md"
+      },
+      {
+        "title": "Pagination",
+        "permalink": "pagination",
+        "contentPath": "./pagination.md"
+      },
+      {
+        "title": "URL Query Parameters",
+        "permalink": "url",
+        "contentPath": "./url.md"
+      },
+      {
+        "title": "Computed Properties",
+        "permalink": "computed-properties",
+        "contentPath": "./computed_properties.md"
+      },
+      {
+        "title": "Redirecting",
+        "permalink": "redirecting",
+        "contentPath": "./redirecting.md"
+      },
+      {
+        "title": "File Downloads",
+        "permalink": "downloads",
+        "contentPath": "./downloads.md"
+      },
+      {
+        "title": "Teleport",
+        "permalink": "teleport",
+        "contentPath": "./teleport.md"
+      }
+    ]
+  },
+  {
+    "category": "HTML Directives",
+    "children": [
+      {
+        "title": "wire:bind",
+        "permalink": "wire-bind",
+        "contentPath": "./wire_bind.md"
+      },
+      {
+        "title": "wire:click",
+        "permalink": "wire-click",
+        "contentPath": "./wire_click.md"
+      },
+      {
+        "title": "wire:submit",
+        "permalink": "wire-submit",
+        "contentPath": "./wire_submit.md"
+      },
+      {
+        "title": "wire:model",
+        "permalink": "wire-model",
+        "contentPath": "./wire_model.md"
+      },
+      {
+        "title": "wire:loading",
+        "permalink": "wire-loading",
+        "contentPath": "./wire_loading.md"
+      },
+      {
+        "title": "wire:navigate",
+        "permalink": "wire-navigate",
+        "contentPath": "./wire_navigate.md"
+      },
+      {
+        "title": "wire:current",
+        "permalink": "wire-current",
+        "contentPath": "./wire_current.md"
+      },
+      {
+        "title": "wire:cloak",
+        "permalink": "wire-cloak",
+        "contentPath": "./wire_cloak.md"
+      },
+      {
+        "title": "wire:dirty",
+        "permalink": "wire-dirty",
+        "contentPath": "./wire_dirty.md"
+      },
+      {
+        "title": "wire:confirm",
+        "permalink": "wire-confirm",
+        "contentPath": "./wire_confirm.md"
+      },
+      {
+        "title": "wire:transition",
+        "permalink": "wire-transition",
+        "contentPath": "./wire_transition.md"
+      },
+      {
+        "title": "wire:init",
+        "permalink": "wire-init",
+        "contentPath": "./wire_init.md"
+      },
+      {
+        "title": "wire:intersect",
+        "permalink": "wire-intersect",
+        "contentPath": "./wire_intersect.md"
+      },
+      {
+        "title": "wire:poll",
+        "permalink": "wire-poll",
+        "contentPath": "./wire_poll.md"
+      },
+      {
+        "title": "wire:offline",
+        "permalink": "wire-offline",
+        "contentPath": "./wire_offline.md"
+      },
+      {
+        "title": "wire:ignore",
+        "permalink": "wire-ignore",
+        "contentPath": "./wire_ignore.md"
+      },
+      {
+        "title": "wire:ref",
+        "permalink": "wire-ref",
+        "contentPath": "./wire_ref.md"
+      },
+      {
+        "title": "wire:replace",
+        "permalink": "wire-replace",
+        "contentPath": "./wire_replace.md"
+      },
+      {
+        "title": "wire:show",
+        "permalink": "wire-show",
+        "contentPath": "./wire_show.md"
+      },
+      {
+        "title": "wire:sort",
+        "permalink": "wire-sort",
+        "contentPath": "./wire_sort.md"
+      },
+      {
+        "title": "wire:stream",
+        "permalink": "wire-stream",
+        "contentPath": "./wire_stream.md"
+      },
+      {
+        "title": "wire:text",
+        "permalink": "wire-text",
+        "contentPath": "./wire_text.md"
+      }
+    ]
+  },
+  {
+    "category": "Decorators",
+    "children": [
+      {
+        "title": "@async",
+        "permalink": "attribute-async",
+        "contentPath": "./attribute_async.md"
+      },
+      {
+        "title": "@computed",
+        "permalink": "attribute-computed",
+        "contentPath": "./attribute_computed.md"
+      },
+      {
+        "title": "@defer",
+        "permalink": "attribute-defer",
+        "contentPath": "./attribute_defer.md"
+      },
+      {
+        "title": "@isolate",
+        "permalink": "attribute-isolate",
+        "contentPath": "./attribute_isolate.md"
+      },
+      {
+        "title": "@js",
+        "permalink": "attribute-js",
+        "contentPath": "./attribute_js.md"
+      },
+      {
+        "title": "@json",
+        "permalink": "attribute-json",
+        "contentPath": "./attribute_json.md"
+      },
+      {
+        "title": "@layout",
+        "permalink": "attribute-layout",
+        "contentPath": "./attribute_layout.md"
+      },
+      {
+        "title": "@lazy",
+        "permalink": "attribute-lazy",
+        "contentPath": "./attribute_lazy.md"
+      },
+      {
+        "title": "@locked",
+        "permalink": "attribute-locked",
+        "contentPath": "./attribute_locked.md"
+      },
+      {
+        "title": "@modelable",
+        "permalink": "attribute-modelable",
+        "contentPath": "./attribute_modelable.md"
+      },
+      {
+        "title": "@on",
+        "permalink": "attribute-on",
+        "contentPath": "./attribute_on.md"
+      },
+      {
+        "title": "@reactive",
+        "permalink": "attribute-reactive",
+        "contentPath": "./reactive_props.md"
+      },
+      {
+        "title": "@renderless",
+        "permalink": "attribute-renderless",
+        "contentPath": "./attribute_renderless.md"
+      },
+      {
+        "title": "@session",
+        "permalink": "attribute-session",
+        "contentPath": "./attribute_session.md"
+      },
+      {
+        "title": "@title",
+        "permalink": "attribute-title",
+        "contentPath": "./attribute_title.md"
+      },
+      {
+        "title": "@transition",
+        "permalink": "attribute-transition",
+        "contentPath": "./attribute_transition.md"
+      },
+      {
+        "title": "@url",
+        "permalink": "attribute-url",
+        "contentPath": "./attribute_url.md"
+      },
+      {
+        "title": "@validate",
+        "permalink": "attribute-validate",
+        "contentPath": "./attribute_validate.md"
+      }
+    ]
+  },
+  {
+    "category": "Edge Tags",
+    "children": [
+      {
+        "title": "@island",
+        "permalink": "directive-island",
+        "contentPath": "./directive_island.md"
+      },
+      {
+        "title": "@placeholder",
+        "permalink": "directive-placeholder",
+        "contentPath": "./directive_placeholder.md"
+      },
+      {
+        "title": "@persist",
+        "permalink": "directive-persist",
+        "contentPath": "./directive_persist.md"
+      },
+      {
+        "title": "@teleport",
+        "permalink": "directive-teleport",
+        "contentPath": "./directive_teleport.md"
+      }
+    ]
+  },
+  {
+    "category": "Advanced",
+    "children": [
+      {
+        "title": "Morphing",
+        "permalink": "morphing",
+        "contentPath": "./morphing.md"
+      },
+      {
+        "title": "Hydration",
+        "permalink": "hydration",
+        "contentPath": "./hydration.md"
+      },
+      {
+        "title": "Nesting",
+        "permalink": "understanding-nesting",
+        "contentPath": "./understanding_nesting.md"
+      },
+      {
+        "title": "Troubleshooting",
+        "permalink": "troubleshooting",
+        "contentPath": "./troubleshooting.md"
+      },
+      {
+        "title": "Security",
+        "permalink": "security",
+        "contentPath": "./security.md"
+      },
+      {
+        "title": "CSP",
+        "permalink": "csp",
+        "contentPath": "./csp.md"
+      },
+      {
+        "title": "JavaScript",
+        "permalink": "javascript",
+        "contentPath": "./javascript.md"
+      },
+      {
+        "title": "Synthesizers",
+        "permalink": "synthesizers",
+        "contentPath": "./synthesizers.md"
+      },
+      {
+        "title": "Package Development",
+        "permalink": "packages",
+        "contentPath": "./packages.md"
+      },
+      {
+        "title": "Contribution Guide",
+        "permalink": "contribution-guide",
+        "contentPath": "./contribution_guide.md"
+      }
+    ]
+  }
+]
