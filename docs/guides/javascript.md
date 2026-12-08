@@ -1,0 +1,305 @@
+# JavaScript
+
+Livewire lets you write JavaScript that runs alongside your component — either inline in the component's Edge template via `@script`, or globally in your app's layout. This page covers the `$wire` object, loading assets, intercepting network activity, and the low-level JS hooks Livewire exposes.
+
+## Writing JavaScript in components
+
+Wrap component-specific JavaScript in `@script` ... `@end` inside a component's Edge template. Livewire extracts the script, runs it at the right time — after the page has loaded, but before the component's initial effects are processed — and re-runs it (once per component instance) whenever that markup is (re)rendered:
+
+```edge
+<div>
+  <button wire:click="$refresh">Refresh</button>
+
+  @script
+    <script>
+      console.log('This runs once for this component instance')
+
+      $wire.$on('user-created', () => {
+        console.log('A user was created')
+      })
+    </script>
+  @end
+</div>
+```
+
+Inside `@script`, two magic variables are in scope:
+
+- `$wire`: the JavaScript interface to this component instance (see below).
+- `$js`: a proxy for registering and calling this component's own JS actions (see [JS actions](#defining-js-actions) below).
+
+`@script` only runs its contents once per component instance, even if the surrounding markup is re-rendered multiple times — Livewire tracks already-executed script keys through the component's memo/effects cycle, so duplicate `<script>` tags are never re-evaluated on the same component. See `packages/livewire/src/features/support_scripts_and_assets/support_scripts_and_assets.ts` for the dedup implementation, and `packages/livewire/tests/features/support_scripts_and_assets.spec.ts` for coverage of that behavior.
+
+## The `$wire` object
+
+`$wire` is your JavaScript interface to a Livewire component. It's available inside `@script` blocks, inside `x-data` (via the `$wire` Alpine magic), and as `el.$wire` on any DOM element inside a component.
+
+### Accessing properties
+
+```js
+let title = $wire.title
+```
+
+### Setting properties
+
+```js
+$wire.title = 'Some New Title'
+
+// Equivalent, but returns a promise and lets you skip the network roundtrip:
+await $wire.$set('title', 'Some New Title', true)
+```
+
+### Calling actions
+
+Call any component method directly as a function on `$wire`:
+
+```js
+$wire.deletePost(42)
+
+// Equivalent, explicit form:
+await $wire.$call('deletePost', 42)
+```
+
+### Refreshing and committing
+
+```js
+await $wire.$refresh() // Re-render the component (fires `$refresh` action)
+await $wire.$commit() // Force a network roundtrip, committing pending property changes
+```
+
+### Dispatching and listening for events
+
+```js
+$wire.$dispatch('post-created', { id: 1 })
+$wire.$dispatchSelf('post-created', { id: 1 })
+$wire.$dispatchTo('post-list', 'post-created', { id: 1 })
+
+$wire.$on('post-created', ({ id }) => {
+  console.log('Post created:', id)
+})
+```
+
+### Entangling and watching
+
+```js
+// Two-way bind a Livewire property into Alpine's reactive system
+let title = $wire.$entangle('title')
+let liveTitle = $wire.$entangle('title', true) // `live: true` syncs on every change
+
+// Watch a property for changes
+$wire.$watch('title', (value) => {
+  console.log('Title changed to', value)
+})
+```
+
+### Other `$wire` members
+
+| Member | Description |
+| --- | --- |
+| `$wire.$get(path, reactive = true)` | Read a (possibly nested) property path from the component's data. |
+| `$wire.$set(path, value, live = true)` | Set a property and, if `live`, queue an update and commit it. |
+| `$wire.$toggle(path, live = true)` | Toggle a boolean property. |
+| `$wire.$call(method, ...params)` | Call a component action by name. |
+| `$wire.$refresh()` | Re-render the component. |
+| `$wire.$commit()` | Force-commit any pending property updates. |
+| `$wire.$dirty(path?)` | Reactive flag: whether a property (or the component) has unsynced local changes. |
+| `$wire.$errors` | The component's current validation errors object. |
+| `$wire.$el` | The component's root DOM element. |
+| `$wire.$id` | The component's `wire:id`. |
+| `$wire.$refs` | Access `wire:ref`-tagged elements, e.g. `$wire.$refs.myInput`. |
+| `$wire.$parent` | The `$wire` object of the nearest parent component. |
+| `$wire.$hook(name, callback)` | Subscribe to a [JS hook](#javascript-hooks) scoped to this component; auto-cleaned when the component is removed. |
+| `$wire.$effect(callback)` | An Alpine effect scoped to and cleaned up with this component. |
+| `$wire.$upload` / `$wire.$uploadMultiple` / `$wire.$removeUpload` / `$wire.$cancelUpload` | File upload helpers — see [File Uploads](uploads). |
+| `$wire.$intercept` / `$wire.$interceptAction` / `$wire.$interceptMessage` / `$wire.$interceptRequest` | Component-scoped [interceptors](#interceptors) (see below). |
+| `$wire.$js` | Proxy for defining/calling this component's [JS actions](#defining-js-actions). |
+
+Every `$wire` member above is generated by `wireProperty(...)` registrations in the vendored client bundle (`packages/livewire/assets/livewire.js`) — there is no separate TypeScript-side `$wire` API to keep in sync; it is entirely client-side, same as upstream Livewire.
+
+### Defining JS actions
+
+Register a function on `$wire.$js` from inside `@script`, then call it from `wire:click` or any other directive, just like a server action:
+
+```edge
+<div>
+  <button wire:click="$js.showAlert">Show alert</button>
+
+  @script
+    <script>
+      $wire.$js('showAlert', () => {
+        alert('Hello from a JS action!')
+      })
+    </script>
+  @end
+</div>
+```
+
+JS actions never hit the server — they run entirely client-side and are useful for purely-visual behavior (opening a modal, playing a sound) that doesn't need PHP/TS-side state.
+
+## Loading assets
+
+Use `@assets` ... `@end` to include external CSS/JS (for example, a charting library) that a component depends on. Livewire loads each unique asset block into the page `<head>` only once, no matter how many instances of the component are rendered:
+
+```edge
+<div>
+  @assets
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  @end
+
+  @script
+    <script>
+      let chart = new Chart($wire.$el.querySelector('canvas'), {
+        // ...
+      })
+    </script>
+  @end
+
+  <canvas></canvas>
+</div>
+```
+
+Livewire waits for `@assets` content to finish loading before running the component's `@script` block, so it's safe to reference a global the asset script defines (like `Chart` above).
+
+Asset dedup is tracked per-request server-side (`SupportScriptsAndAssets.renderedAssets`, keyed by request ID) and per-page client-side (by asset key), so the same `@assets` block won't be duplicated across multiple components on one page, nor re-sent across multiple `@assets` blocks in the same response.
+
+## Interceptors
+
+Interceptors let you hook into Livewire's request lifecycle at three levels of granularity, both globally (`Livewire.interceptAction/interceptMessage/interceptRequest`) and per-component (`$wire.$interceptAction/$interceptMessage/$interceptRequest`, or the shorthand `$wire.$intercept`).
+
+### Action interceptors
+
+The most granular level — runs around a single action call:
+
+```js
+Livewire.interceptAction(({ component, action, request }) => {
+  console.log('About to fire action:', action.method)
+
+  return {
+    onCancel: () => console.log('Action was cancelled'),
+    onSuccess: () => console.log('Action succeeded'),
+    onFailure: () => console.log('Action failed'),
+  }
+})
+```
+
+Scope an action interceptor to a specific component instance:
+
+```js
+$wire.$interceptAction('save', () => {
+  return {
+    onSuccess: () => console.log('save() succeeded'),
+  }
+})
+```
+
+### Message interceptors
+
+Runs around a whole Livewire "message" (a single network commit, which can batch multiple actions from multiple components):
+
+```js
+Livewire.interceptMessage(({ message, component }) => {
+  return {
+    onSend: () => console.log('Message sending'),
+    onCancel: () => console.log('Message cancelled'),
+    onSuccess: ({ onSync, onEffect, onMorph, onRender }) => {
+      onSync(() => console.log('Data synced'))
+      onEffect(() => console.log('Effects applied'))
+      onMorph(() => console.log('DOM morph starting'))
+      onRender(() => console.log('Render finished'))
+    },
+    onError: () => console.log('Message errored'),
+    onFinish: () => console.log('Message finished'),
+  }
+})
+```
+
+### Request interceptors
+
+The broadest level — runs around the raw HTTP request that carries one or more messages:
+
+```js
+Livewire.interceptRequest(({ request }) => {
+  return {
+    onSend: ({ responsePromise }) => console.log('Request sent'),
+    onCancel: () => console.log('Request cancelled'),
+    onResponse: ({ response }) => console.log('Response received'),
+    onStream: ({ response }) => console.log('Response is streaming'),
+    onParsed: ({ response, body }) => console.log('Response parsed'),
+    onRedirect: ({ url, preventDefault }) => console.log('Redirecting to', url),
+    onError: ({ response, body, preventDefault }) => console.log('Request errored'),
+    onSuccess: ({ response, body, json }) => console.log('Request succeeded'),
+    onFinish: () => console.log('Request finished'),
+  }
+})
+```
+
+## Global Livewire events and object
+
+### `livewire:init` and `livewire:initialized`
+
+Listen for `livewire:init` (fired before Livewire starts, letting you register directives/hooks in time for the first render) and `livewire:initialized` (fired once Livewire has finished starting up):
+
+```js
+document.addEventListener('livewire:init', () => {
+  Livewire.hook('component.init', ({ component }) => {
+    console.log('Component initializing:', component.id)
+  })
+})
+
+document.addEventListener('livewire:initialized', () => {
+  console.log('Livewire has started')
+})
+```
+
+### The `Livewire` global object
+
+Once Livewire has started, `window.Livewire` exposes:
+
+| Member | Description |
+| --- | --- |
+| `Livewire.all()` | All currently-registered components on the page. |
+| `Livewire.find(id)` | Find a component by its `wire:id`. |
+| `Livewire.first()` | The first component on the page. |
+| `Livewire.getByName(name)` | All components registered under a given name. |
+| `Livewire.dispatch(name, params)` | Dispatch a global browser event to all listening components. |
+| `Livewire.dispatchTo(name, event, params)` | Dispatch an event to components registered under `name`. |
+| `Livewire.on(name, callback)` | Listen for a dispatched event globally. |
+| `Livewire.hook(name, callback)` | Subscribe to a [JS hook](#javascript-hooks). |
+| `Livewire.directive(name, callback)` | Register a custom `wire:`-style directive. |
+| `Livewire.interceptAction/interceptMessage/interceptRequest` | Global [interceptors](#interceptors). |
+| `Livewire.navigate` | Programmatic access to [wire:navigate](wire-navigate). |
+
+## JavaScript hooks
+
+`Livewire.hook(name, callback)` (or `$wire.$hook(name, callback)` for a component-scoped subscription) lets you tap into Livewire's internal lifecycle. Confirmed hook names, from the vendored client bundle:
+
+- `component.init`: `({ component, cleanup })` — a component instance was just constructed.
+- `element.init`: `({ el, component })` — a DOM element inside a component was initialized.
+- `directive.init`: a `wire:*` directive was initialized on an element.
+- `request`: a network request is about to be sent.
+- `commit`: a commit (message) is about to be sent.
+- `effect`: `({ component, effects })` — a component's effects (from a response) are being processed.
+- `morph` / `morphed` — `({ el, toEl, component })` — a component's whole-tree morph is starting/finished.
+- `morph.updating` / `morph.updated` — an existing element is about to be/was just updated by the morph.
+- `morph.removing` / `morph.removed` — an element is about to be/was just removed by the morph.
+- `morph.adding` / `morph.added` — an element is about to be/was just added by the morph.
+- `island.morph` / `island.morphed` — the scoped morph for an [island](islands) update is starting/finished.
+
+```js
+Livewire.hook('morph.updating', ({ el, component, toEl, skip }) => {
+  console.log('About to patch', el)
+})
+
+Livewire.hook('component.init', ({ component }) => {
+  console.log('New component:', component.name, component.id)
+})
+```
+
+> ⚠️ Not yet implemented: upstream Livewire also documents `message.failed` and a couple of other convenience hook aliases layered on top of `interceptMessage`/`interceptRequest`. This port only exposes the hook names listed above, plus whatever `interceptAction`/`interceptMessage`/`interceptRequest` expose through their own callback shapes — check `packages/livewire/assets/livewire.js` (search for `trigger2(` and `on2(`) if you need to confirm a specific hook name still fires.
+
+## Best practices
+
+- Prefer `@script` for anything tied to a single component instance (chart setup, third-party widget initialization) — it's automatically deduplicated and cleaned up alongside the component.
+- Prefer a global `<script>` in your layout (outside any component) for app-wide setup that doesn't depend on component state.
+- Use `@assets` instead of a global layout `<script src="...">` when a library is only needed by a subset of pages — it's only ever sent to the browser when a component using it is actually rendered.
+- Clean up long-lived subscriptions (`$wire.$on`, `$wire.$hook`, `$wire.$watch`) — most `$wire` helpers register their own cleanup against the component's lifecycle already, but manual `document.addEventListener` calls inside `@script` do not get this for free and can leak across Livewire's SPA-like [navigation](navigate).
+- Use `Livewire.hook`/interceptors for cross-cutting, app-wide behavior (analytics, global loading indicators); use the component-scoped `$wire.$hook`/`$wire.$intercept*` variants when the behavior only concerns one component.

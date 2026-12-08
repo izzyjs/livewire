@@ -73,6 +73,7 @@ This repository is a `pnpm` monorepo:
 packages/
 ├── livewire/      # adonisjs-livewire (npm)
 └── edge-tags/     # @izzyjs/edge-tags, HTML-like component tags for Edge
+docs/              # documentation content (Markdown), published at adonisjs-livewire.izzyjs.com
 ```
 
 ```bash
