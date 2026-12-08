@@ -1,0 +1,145 @@
+import type { ApplicationService } from '@adonisjs/core/types'
+
+export const defaultConfig = {
+  class_namespace: 'app/livewire',
+  models_namespace: 'app/models',
+  /**
+   * Directory single-file `.edge` components (a `<script server>` block +
+   * template in one file, no separate class) are looked up under.
+   */
+  view_namespace: 'resources/views/livewire',
+  layout: 'components.layouts.main',
+  injectAssets: true,
+  injectMorphMarkers: true,
+  renderOnRedirect: false,
+  /**
+   * CSP (Content Security Policy) configuration.
+   *
+   * When `nonce` is set, Livewire will add the nonce attribute to all
+   * `<script>` and `<style>` tags it emits, and pass it to the client
+   * bundle so dynamically-created elements also carry it.
+   *
+   * Note: Alpine's expression evaluator uses `new Function()` which
+   * still requires `unsafe-eval` in `script-src`. The nonce handles
+   * `unsafe-inline` only.
+   */
+  csp: {
+    nonce: undefined as string | (() => string) | undefined,
+  },
+  /**
+   * Default theme for the bundled pagination partial a paginator's
+   * `.links()` renders when no explicit view name/`paginationView()`
+   * override is given. PHP parity: config('livewire.pagination_theme')
+   */
+  pagination_theme: 'tailwind' as 'tailwind' | 'bootstrap',
+  /**
+   * Default placeholder view for lazy loaded components
+   * Example: 'placeholders/skeleton' or null for default <div></div>
+   */
+  componentPlaceholder: null as string | null,
+  navigate: {
+    showProgressBar: true,
+    progressBarColor: '#5A67D8',
+  },
+  /**
+   * Payload limits for security (PHP parity)
+   */
+  limits: {
+    /**
+     * Maximum number of method calls per request
+     */
+    maxCalls: 10,
+    /**
+     * Maximum payload size in bytes (1MB default)
+     */
+    maxSize: 1024 * 1024,
+    /**
+     * Maximum number of components per request
+     */
+    maxComponents: 10,
+  },
+  /**
+   * Temporary local storage for wire:model="file" uploads before they're
+   * committed to permanent storage via TemporaryUploadedFile#store()
+   * PHP parity: config('livewire.temporary_file_upload')
+   */
+  temporaryFileUpload: {
+    /**
+     * Where uploaded files are temporarily stored, relative to nothing —
+     * this returns an absolute path. Defaults to a directory under the
+     * app's own tmp path.
+     */
+    location: (app: ApplicationService) => app.tmpPath('livewire-file-uploads'),
+    /**
+     * How long (in minutes) a signed upload URL stays valid after
+     * _startUpload generates it.
+     */
+    maxUploadTime: 5,
+    /**
+     * Whether the `livewire:clear-uploads` ace command's sweep is enabled.
+     */
+    cleanup: true,
+    /**
+     * Post-parse sanity check: reject the upload if total file size exceeds
+     * this many bytes. Note: AdonisJS bodyparser absorbs multipart files up
+     * to config/bodyparser.ts limit before this check fires.
+     */
+    maxSize: 12 * 1024 * 1024,
+    /**
+     * How old (in hours) a temporary file must be before `livewire:clear-uploads` sweeps it.
+     */
+    cleanupRetentionHours: 24,
+  },
+}
+
+export type Config = typeof defaultConfig
+
+export type PartialConfig = {
+  class_namespace?: string
+  models_namespace?: string
+  view_namespace?: string
+  layout?: string
+  injectAssets?: boolean
+  injectMorphMarkers?: boolean
+  renderOnRedirect?: boolean
+  pagination_theme?: 'tailwind' | 'bootstrap'
+  componentPlaceholder?: string | null
+  navigate?: Partial<Config['navigate']>
+  limits?: Partial<Config['limits']>
+  temporaryFileUpload?: Partial<Config['temporaryFileUpload']>
+  csp?: {
+    nonce?: string | (() => string)
+  }
+}
+
+export function defineConfig(config: PartialConfig): Config {
+  return {
+    ...defaultConfig,
+    ...config,
+    csp: {
+      ...defaultConfig.csp,
+      ...(config.csp || {}),
+    },
+    navigate: {
+      ...defaultConfig.navigate,
+      ...(config.navigate || {}),
+    },
+    limits: {
+      ...defaultConfig.limits,
+      ...(config.limits || {}),
+    },
+    temporaryFileUpload: {
+      ...defaultConfig.temporaryFileUpload,
+      ...(config.temporaryFileUpload || {}),
+    },
+  }
+}
+
+/**
+ * Resolve the CSP nonce from config. Returns the nonce string or undefined.
+ */
+export function resolveCspNonce(config: Config): string | undefined {
+  const nonce = config.csp?.nonce
+  if (!nonce) return undefined
+  return typeof nonce === 'function' ? nonce() : nonce
+}

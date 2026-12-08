@@ -1,0 +1,4 @@
+{{{
+  exports({ to: app.makePath('types/livewire.d.ts') })
+}}}
+/// <reference path="../.adonisjs/livewire/components.d.ts" />

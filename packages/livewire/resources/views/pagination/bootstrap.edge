@@ -1,0 +1,35 @@
+{{-- Bundled default pagination partial (Bootstrap theme) — see
+tailwind.edge for the locals this receives. --}}
+@if(paginator.lastPage > 1)
+    <nav role="navigation" aria-label="Pagination Navigation">
+        <ul class="pagination">
+            <li class="page-item {{ paginator.currentPage === 1 ? 'disabled' : '' }}">
+                @if(paginator.currentPage === 1)
+                    <span class="page-link">Previous</span>
+                @else
+                    <button
+                        type="button"
+                        class="page-link"
+                        wire:click="{{ previousPageCall }}"
+                        wire:loading.attr="disabled"
+                        rel="prev"
+                    >Previous</button>
+                @endif
+            </li>
+
+            <li class="page-item {{ paginator.currentPage === paginator.lastPage ? 'disabled' : '' }}">
+                @if(paginator.currentPage === paginator.lastPage)
+                    <span class="page-link">Next</span>
+                @else
+                    <button
+                        type="button"
+                        class="page-link"
+                        wire:click="{{ nextPageCall }}"
+                        wire:loading.attr="disabled"
+                        rel="next"
+                    >Next</button>
+                @endif
+            </li>
+        </ul>
+    </nav>
+@endif

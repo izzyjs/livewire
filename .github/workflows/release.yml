@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted Publishing (OIDC, no NPM_TOKEN) needs npm >= 11.5.1 — newer
+      # than what ships with Node 24's bundled npm at time of writing.
+      # Pinned to the 11.x line, not `latest`: npm 12 dropped the
+      # `--git-checks` flag that @changesets/cli still passes to `npm
+      # publish`, breaking the publish step outright.
+      - name: Upgrade npm for OIDC trusted publishing
+        run: npm install -g npm@11.19.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm quick:test
+
+      # Opens/updates a "Version Packages" PR when changesets are pending on
+      # master. When that PR is merged (so master has no pending changesets
+      # left), it runs `pnpm release` instead, which builds and
+      # `changeset publish`es any package whose version was just bumped.
+      #
+      # Publish auth is npm Trusted Publishing (OIDC) — configured on
+      # npmjs.com under the package's Trusted Publisher settings, pointed at
+      # this exact repo + workflow filename (release.yml). No NPM_TOKEN
+      # secret needed: `id-token: write` above lets npm's CLI mint its own
+      # short-lived OIDC token at publish time.
+      - name: Create Release PR or Publish
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          version: pnpm version-packages
+          publish: pnpm release
+          commit: 'chore: version packages'
+          title: 'chore: version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_CONFIG_PROVENANCE: false

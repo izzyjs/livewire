@@ -1,0 +1,38 @@
+# adonisjs-livewire
+
+<br />
+
+[![gh-workflow-image]][gh-workflow-url] [![npm-image]][npm-url] ![][typescript-image] [![license-image]][license-url]
+
+## Introduction
+
+Full-stack reactive component framework for AdonisJS v7. Write dynamic, stateful UI components in TypeScript directly on the server without manual API routes or client-side state handlers.
+
+## Official Documentation
+
+The documentation is available on the [AdonisJS Livewire website](https://adonisjs-livewire.izzyjs.com).
+
+## UI components
+
+Pair it with [Izzy UI](https://ui.izzyjs.com), Edge components and Web Components built for AdonisJS and Livewire:
+
+```bash
+npm i @izzyjs/ui
+node ace configure @izzyjs/ui --stack=livewire
+```
+
+## Contributing
+
+We encourage you to read the [contribution guide](https://adonisjs-livewire.izzyjs.com/contribution-guide) before contributing to the framework.
+
+## License
+
+AdonisJS Livewire is open-sourced software licensed under the [MIT license](https://github.com/izzyjs/livewire/blob/main/LICENSE.md).
+
+[gh-workflow-image]: https://img.shields.io/github/actions/workflow/status/izzyjs/livewire/ci.yml?style=for-the-badge
+[gh-workflow-url]: https://github.com/izzyjs/livewire/actions/workflows/ci.yml 'Github action'
+[npm-image]: https://img.shields.io/npm/v/adonisjs-livewire/latest.svg?style=for-the-badge&logo=npm
+[npm-url]: https://www.npmjs.com/package/adonisjs-livewire/v/latest 'npm'
+[typescript-image]: https://img.shields.io/badge/Typescript-294E80.svg?style=for-the-badge&logo=typescript
+[license-image]: https://img.shields.io/github/license/izzyjs/livewire?style=for-the-badge
+[license-url]: https://github.com/izzyjs/livewire/blob/main/LICENSE.md

@@ -1,0 +1,99 @@
+{{-- Bundled default pagination partial, rendered by a paginator's
+     `.links()` (see src/features/support_pagination/links.ts). Locals:
+     `paginator` (Lucid's SimplePaginator/ModelPaginator — needs
+     `.currentPage`/`.lastPage`), `previousPageCall`/`nextPageCall`
+     (pre-built `wire:click` expressions, already account for a named
+     `pageName`). --}}
+@if(paginator.lastPage > 1)
+  <nav role="navigation" aria-label="Pagination Navigation" class="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-4 border-t border-ui-border text-sm">
+    <div class="text-xs text-ui-fg-muted">
+      @if(paginator.total !== undefined)
+        Showing
+        <span class="font-semibold text-ui-fg">{{ (paginator.currentPage - 1) * paginator.perPage + 1 }}</span>
+        to
+        <span class="font-semibold text-ui-fg">{{ Math.min(paginator.currentPage * paginator.perPage, paginator.total) }}</span>
+        of
+        <span class="font-semibold text-ui-fg">{{ paginator.total }}</span>
+        results
+      @else
+        Page <span class="font-semibold text-ui-fg">{{ paginator.currentPage }}</span> of <span class="font-semibold text-ui-fg">{{ paginator.lastPage }}</span>
+      @endif
+    </div>
+
+    <div class="flex items-center gap-2">
+      {{-- Previous Page Link --}}
+      @if(paginator.currentPage === 1)
+        <span
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-ui-fg-subtle/50 bg-ui-bg-muted/40 border border-ui-border/40 cursor-not-allowed select-none"
+          aria-disabled="true"
+        >
+          <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          Previous
+        </span>
+      @else
+        <button
+          type="button"
+          wire:click="{{ previousPageCall }}"
+          wire:loading.attr="disabled"
+          rel="prev"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-ui-fg bg-ui-bg hover:bg-ui-bg-elevated border border-ui-border shadow-xs hover:border-ui-border-strong transition active:scale-95 cursor-pointer"
+        >
+          <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          Previous
+        </button>
+      @endif
+
+      {{-- Page Numbers (if reasonable number of pages) --}}
+      @if(paginator.lastPage <= 7)
+        <div class="hidden sm:flex items-center gap-1">
+          @each(page in Array.from({ length: paginator.lastPage }, (_, i) => i + 1))
+            @if(page === paginator.currentPage)
+              <span class="inline-flex items-center justify-center min-w-7 h-7 px-2 rounded-lg text-xs font-bold text-white bg-orange-600 shadow-sm" aria-current="page">
+                {{ page }}
+              </span>
+            @else
+              <button
+                type="button"
+                wire:click="gotoPage({{ page }}{{ (typeof pageName !== 'undefined' && pageName !== 'page') ? `, '${pageName}'` : '' }})"
+                wire:loading.attr="disabled"
+                class="inline-flex items-center justify-center min-w-7 h-7 px-2 rounded-lg text-xs font-semibold text-ui-fg-muted hover:text-ui-fg hover:bg-ui-bg-elevated transition cursor-pointer"
+              >
+                {{ page }}
+              </button>
+            @endif
+          @end
+        </div>
+      @endif
+
+      {{-- Next Page Link --}}
+      @if(paginator.currentPage === paginator.lastPage)
+        <span
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-ui-fg-subtle/50 bg-ui-bg-muted/40 border border-ui-border/40 cursor-not-allowed select-none"
+          aria-disabled="true"
+        >
+          Next
+          <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </span>
+      @else
+        <button
+          type="button"
+          wire:click="{{ nextPageCall }}"
+          wire:loading.attr="disabled"
+          rel="next"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-ui-fg bg-ui-bg hover:bg-ui-bg-elevated border border-ui-border shadow-xs hover:border-ui-border-strong transition active:scale-95 cursor-pointer"
+        >
+          Next
+          <svg class="w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </button>
+      @endif
+    </div>
+  </nav>
+@endif

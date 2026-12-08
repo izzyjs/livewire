@@ -1,0 +1,3 @@
+# Vendored third-party bundle (Alpine.js + Livewire.js client), not authored
+# in this repo — never reformat.
+assets/

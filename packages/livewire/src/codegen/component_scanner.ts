@@ -1,0 +1,384 @@
+import { readFile } from 'node:fs/promises'
+import { extname, relative, resolve, sep } from 'node:path'
+import ts from 'typescript'
+import { extractComponentParts } from '../utils/component.js'
+import type { ComponentContract, LivewireType } from './types.js'
+
+const LIFECYCLE_METHODS = new Set(['mount', 'render', 'hydrate', 'dehydrate'])
+const MEMBER_VISIBILITY =
+  ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Static
+
+export async function scanComponent(
+  sourceFile: string,
+  name: string,
+  options: { appRoot?: string; program?: ts.Program } = {}
+): Promise<ComponentContract> {
+  const source = await readFile(sourceFile, 'utf8')
+  const serverCode =
+    extname(sourceFile) === '.edge' ? extractComponentParts(source).serverCode : source
+
+  if (!serverCode.trim()) {
+    return emptyContract(sourceFile, name, options.appRoot)
+  }
+
+  const sourceToScan = extname(sourceFile) === '.edge' ? `${sourceFile}.ts` : sourceFile
+  const program =
+    extname(sourceFile) === '.edge' || !options.program
+      ? createProgram(sourceToScan, serverCode, options.appRoot)
+      : options.program
+  const sourceUnit = program.getSourceFile(sourceToScan)
+  const component = sourceUnit && findDefaultExport(sourceUnit)
+
+  if (!sourceUnit || !component) {
+    return emptyContract(sourceFile, name, options.appRoot)
+  }
+
+  const checker = program.getTypeChecker()
+  const props: Record<string, LivewireType> = {}
+  const methods: Record<string, LivewireType[]> = {}
+  const events: Record<string, LivewireType> = {}
+
+  for (const member of component.members) {
+    if (!isPublicInstanceMember(member)) {
+      continue
+    }
+
+    if (ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name)) {
+      props[member.name.text] = typeAt(member.name, checker, sourceUnit)
+      continue
+    }
+
+    if (!ts.isMethodDeclaration(member) || !ts.isIdentifier(member.name)) {
+      continue
+    }
+
+    const methodName = member.name.text
+    if (LIFECYCLE_METHODS.has(methodName)) {
+      continue
+    }
+
+    methods[methodName] = member.parameters.map((parameter) =>
+      typeAt(parameter.name, checker, sourceUnit)
+    )
+
+    const eventName = listenerEventName(member)
+    if (eventName) {
+      events[eventName] = member.parameters[0]
+        ? typeAt(member.parameters[0].name, checker, sourceUnit)
+        : unknownType()
+    }
+  }
+
+  return {
+    name,
+    source: normalizedSource(sourceFile, options.appRoot),
+    props: sortRecord(props),
+    methods: sortRecord(methods),
+    events: sortRecord(events),
+  }
+}
+
+function createProgram(sourceFile: string, source: string, appRoot?: string): ts.Program {
+  const fallbackOptions: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    experimentalDecorators: true,
+    skipLibCheck: true,
+  }
+  const configPath = appRoot ? resolve(appRoot, 'tsconfig.json') : undefined
+  const parsed = configPath
+    ? ts.sys.fileExists(configPath)
+      ? ts.getParsedCommandLineOfConfigFile(
+          configPath,
+          {},
+          ts.sys as unknown as ts.ParseConfigFileHost
+        )
+      : undefined
+    : undefined
+  const compilerOptions = parsed?.options ?? fallbackOptions
+  const rootNames = [...(parsed?.fileNames ?? []), sourceFile]
+  const host = ts.createCompilerHost(compilerOptions)
+  const originalFileExists = host.fileExists.bind(host)
+  const originalReadFile = host.readFile.bind(host)
+
+  host.fileExists = (fileName) => fileName === sourceFile || originalFileExists(fileName)
+  host.readFile = (fileName) => (fileName === sourceFile ? source : originalReadFile(fileName))
+
+  return ts.createProgram([...new Set(rootNames)], compilerOptions, host)
+}
+
+function findDefaultExport(source: ts.SourceFile): ts.ClassDeclaration | undefined {
+  return source.statements.find(
+    (statement): statement is ts.ClassDeclaration =>
+      ts.isClassDeclaration(statement) &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword) ===
+        true
+  )
+}
+
+function isPublicInstanceMember(member: ts.ClassElement): boolean {
+  return (ts.getCombinedModifierFlags(member) & MEMBER_VISIBILITY) === 0
+}
+
+function listenerEventName(method: ts.MethodDeclaration): string | undefined {
+  for (const decorator of ts.getDecorators(method) ?? []) {
+    if (
+      !ts.isCallExpression(decorator.expression) ||
+      !ts.isIdentifier(decorator.expression.expression)
+    ) {
+      continue
+    }
+
+    if (decorator.expression.expression.text !== 'on') {
+      continue
+    }
+
+    const eventName = decorator.expression.arguments[0]
+    if (!eventName) {
+      return ts.isIdentifier(method.name) ? method.name.text : undefined
+    }
+
+    if (ts.isStringLiteral(eventName) || ts.isNoSubstitutionTemplateLiteral(eventName)) {
+      return eventName.text
+    }
+  }
+}
+
+function typeAt(node: ts.Node, checker: ts.TypeChecker, sourceFile: ts.SourceFile): LivewireType {
+  const type = checker.getTypeAtLocation(node)
+  if (type.flags & ts.TypeFlags.Any || type.flags & ts.TypeFlags.Unknown) {
+    return unknownType()
+  }
+
+  const declaredType = declaredTypeNode(node)
+  const portableType = declaredType && printPortableType(declaredType, sourceFile)
+  const inferredType = portableImportedType(type, checker, sourceFile)
+
+  return {
+    text: normalizeTypeText(
+      portableType ??
+        inferredType ??
+        checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation)
+    ),
+    kind: 'known',
+  }
+}
+
+function declaredTypeNode(node: ts.Node): ts.TypeNode | undefined {
+  if (ts.isIdentifier(node)) {
+    const parent = node.parent
+    if (ts.isPropertyDeclaration(parent) || ts.isParameter(parent)) return parent.type
+  }
+}
+
+function printPortableType(typeNode: ts.TypeNode, sourceFile: ts.SourceFile): string {
+  const imports = importedTypes(sourceFile)
+  const aliases = new Map(
+    sourceFile.statements
+      .filter(ts.isTypeAliasDeclaration)
+      .map((declaration) => [declaration.name.text, declaration])
+  )
+  const transformed = ts.transform(typeNode, [
+    (context) => {
+      const visitType = (
+        node: ts.Node,
+        substitutions = new Map<string, ts.TypeNode>(),
+        expanding = new Set<string>()
+      ): ts.VisitResult<ts.Node> => {
+        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+          const name = node.typeName.text
+          const substitution = substitutions.get(name)
+          if (substitution) {
+            const remainingSubstitutions = new Map(substitutions)
+            remainingSubstitutions.delete(name)
+            return visitTypeNode(substitution, remainingSubstitutions, expanding)
+          }
+
+          const imported = imports.named.get(name)
+          if (imported) {
+            return ts.factory.createImportTypeNode(
+              ts.factory.createLiteralTypeNode(ts.factory.createStringLiteral(imported.module)),
+              undefined,
+              ts.factory.createIdentifier(imported.name),
+              visitTypeArguments(node.typeArguments, substitutions, expanding),
+              false
+            )
+          }
+
+          const alias = aliases.get(name)
+          if (alias && !expanding.has(name)) {
+            const aliasSubstitutions = new Map(substitutions)
+            alias.typeParameters?.forEach((parameter, index) => {
+              const argument = node.typeArguments?.[index] ?? parameter.default
+              if (argument) {
+                aliasSubstitutions.set(
+                  parameter.name.text,
+                  visitTypeNode(argument, substitutions, expanding)
+                )
+              }
+            })
+            const nextExpanding = new Set(expanding).add(name)
+            return visitTypeNode(alias.type, aliasSubstitutions, nextExpanding)
+          }
+        }
+
+        if (ts.isTypeReferenceNode(node) && ts.isQualifiedName(node.typeName)) {
+          const namespaceType = importedNamespaceType(node.typeName, imports.namespaces)
+          if (namespaceType) {
+            return ts.factory.createImportTypeNode(
+              ts.factory.createLiteralTypeNode(
+                ts.factory.createStringLiteral(namespaceType.module)
+              ),
+              undefined,
+              namespaceType.name,
+              visitTypeArguments(node.typeArguments, substitutions, expanding),
+              false
+            )
+          }
+        }
+
+        return ts.visitEachChild(
+          node,
+          (child) => visitType(child, substitutions, expanding),
+          context
+        )
+      }
+
+      const visitTypeNode = (
+        node: ts.TypeNode,
+        substitutions: Map<string, ts.TypeNode>,
+        expanding: Set<string>
+      ): ts.TypeNode =>
+        ts.visitNode(node, (child) => visitType(child, substitutions, expanding)) as ts.TypeNode
+
+      const visitTypeArguments = (
+        nodes: ts.NodeArray<ts.TypeNode> | undefined,
+        substitutions: Map<string, ts.TypeNode>,
+        expanding: Set<string>
+      ): ts.TypeNode[] | undefined =>
+        nodes?.map((node) => visitTypeNode(node, substitutions, expanding))
+
+      return (node) => ts.visitNode(node, (child) => visitType(child)) as ts.TypeNode
+    },
+  ])
+
+  try {
+    return ts
+      .createPrinter()
+      .printNode(ts.EmitHint.Unspecified, transformed.transformed[0], sourceFile)
+  } finally {
+    transformed.dispose()
+  }
+}
+
+function portableImportedType(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile
+): string | undefined {
+  const symbol = type.aliasSymbol ?? type.getSymbol()
+  if (!symbol) return
+
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+      continue
+    const clause = statement.importClause
+    if (!clause) continue
+    const candidates = [
+      clause.name && { node: clause.name, name: 'default' },
+      ...(clause.namedBindings && ts.isNamedImports(clause.namedBindings)
+        ? clause.namedBindings.elements.map((element) => ({
+            node: element.name,
+            name: element.propertyName?.text ?? element.name.text,
+          }))
+        : []),
+    ].filter((candidate): candidate is { node: ts.Identifier; name: string } => Boolean(candidate))
+
+    for (const candidate of candidates) {
+      const local = checker.getSymbolAtLocation(candidate.node)
+      if (!local) continue
+      const target = local.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(local) : local
+      if (target === symbol) {
+        return `import(${JSON.stringify(statement.moduleSpecifier.text)}).${candidate.name}`
+      }
+    }
+  }
+}
+
+function importedTypes(sourceFile: ts.SourceFile): {
+  named: Map<string, { module: string; name: string }>
+  namespaces: Map<string, string>
+} {
+  const named = new Map<string, { module: string; name: string }>()
+  const namespaces = new Map<string, string>()
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+      continue
+    const clause = statement.importClause
+    if (!clause) continue
+    const module = statement.moduleSpecifier.text
+    if (clause.name) named.set(clause.name.text, { module, name: 'default' })
+    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+      for (const element of clause.namedBindings.elements) {
+        named.set(element.name.text, {
+          module,
+          name: element.propertyName?.text ?? element.name.text,
+        })
+      }
+    }
+    if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
+      namespaces.set(clause.namedBindings.name.text, module)
+    }
+  }
+  return { named, namespaces }
+}
+
+function importedNamespaceType(
+  name: ts.QualifiedName,
+  namespaces: Map<string, string>
+): { module: string; name: ts.EntityName } | undefined {
+  const segments: string[] = []
+  let current: ts.EntityName = name
+  while (ts.isQualifiedName(current)) {
+    segments.unshift(current.right.text)
+    current = current.left
+  }
+
+  const module = namespaces.get(current.text)
+  if (!module || !segments.length) return
+
+  return {
+    module,
+    name: segments
+      .slice(1)
+      .reduce<ts.EntityName>(
+        (left, segment) => ts.factory.createQualifiedName(left, segment),
+        ts.factory.createIdentifier(segments[0])
+      ),
+  }
+}
+
+function unknownType(): LivewireType {
+  return { text: 'unknown', kind: 'unknown' }
+}
+
+function normalizeTypeText(type: string): string {
+  return type.replace(/\s+/g, ' ').replace(/;\s*}/g, ' }').trim()
+}
+
+function normalizedSource(sourceFile: string, appRoot?: string): string {
+  return relative(appRoot ? resolve(appRoot) : process.cwd(), sourceFile)
+    .split(sep)
+    .join('/')
+}
+
+function emptyContract(sourceFile: string, name: string, appRoot?: string): ComponentContract {
+  return { name, source: normalizedSource(sourceFile, appRoot), props: {}, methods: {}, events: {} }
+}
+
+function sortRecord<T>(record: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(record).sort(([left], [right]) => left.localeCompare(right))
+  )
+}
