@@ -438,7 +438,16 @@ export class BaseTestable extends Macroable {
       throw new Error(`Method '${method}' does not exist on component`)
     }
 
-    await component[method](...params)
+    try {
+      await component[method](...params)
+    } catch (error: any) {
+      // Same as an HTTP request: `validate()` has already filled the error
+      // bag before rethrowing, so the action simply ends there and
+      // `assertHasErrors()` can inspect the bag.
+      if (error?.code !== 'E_VALIDATION_ERROR') {
+        throw error
+      }
+    }
     await this.#updateComponentState(component, this.#componentContext)
 
     return this

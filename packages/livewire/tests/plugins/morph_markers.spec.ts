@@ -170,4 +170,88 @@ test.group('Edge Morph Comment Markers', () => {
     assert.notInclude(result, '<!--[if BLOCK]><![endif]-->')
     assert.notInclude(result, '<!--[if ENDBLOCK]><![endif]-->')
   })
+
+  test('balances markers around component tags nested in conditionals and loops', ({ assert }) => {
+    const template = `@each(target in stages)
+  @if(target !== current)
+    @ui.menuItem({ value: target })
+      {{ target }}
+    @end
+  @end
+@end`
+
+    const result = processMorphMarkers(template)
+    const lines = result.split('\n').map((line) => line.trim())
+
+    assert.equal(countMarkers(result, 'BLOCK'), 2)
+    assert.equal(countMarkers(result, 'ENDBLOCK'), 2)
+    // The component's @end stays bare; the @if and @each ends get the markers
+    const label = lines.indexOf('{{ target }}')
+    assert.equal(lines[label + 1], '@end')
+    assert.equal(lines[label + 2], '<!--[if ENDBLOCK]><![endif]-->')
+  })
+
+  test('self-closing tags do not open a block', ({ assert }) => {
+    const template = `@if(open)
+  @!ui.badge({ text: 'x' })
+  @!component('icon')
+@end`
+
+    const result = processMorphMarkers(template)
+
+    assert.equal(countMarkers(result, 'BLOCK'), 1)
+    assert.match(result, /<!--\[if ENDBLOCK\]><!\[endif\]-->\n@end$/)
+  })
+
+  test('registered block tags are tracked through isBlockTag', ({ assert }) => {
+    const template = `@if(user)
+  @can('edit')
+    <button>Edit</button>
+  @end
+@end`
+
+    const result = processMorphMarkers(template, { isBlockTag: (name) => name === 'can' })
+
+    assert.match(result, /<\/button>\n {2}@end\n<!--\[if ENDBLOCK\]><!\[endif\]-->\n@end$/)
+  })
+
+  test('leaves inline tags and e-mail addresses alone', ({ assert }) => {
+    const template = `@if(ok)
+  @include('partials/row')
+  <a href="mailto:ana@acme.com">@ana.souza</a>
+@end`
+
+    const result = processMorphMarkers(template)
+
+    assert.equal(countMarkers(result, 'BLOCK'), 1)
+    assert.equal(countMarkers(result, 'ENDBLOCK'), 1)
+  })
+
+  test('Edge output keeps balanced markers with component tags', async ({ assert, cleanup }) => {
+    const edge = Edge.create()
+    edge.registerTemplate('components/item', { template: '<li>{{{ await $slots.main() }}}</li>' })
+    const compiled = processMorphMarkers(
+      `<ul>
+@each(n in [1, 2, 3])
+@if(n !== 2)
+@component('components/item')
+{{ n }}
+@end
+@end
+@end
+</ul>`
+    )
+    cleanup(() => {
+      edge.removeTemplate('components/item')
+    })
+
+    const html = await edge.renderRaw(compiled)
+
+    assert.equal(countMarkers(html, 'BLOCK'), countMarkers(html, 'ENDBLOCK'))
+    assert.equal((html.match(/<li>/g) || []).length, 2)
+  })
 })
+
+function countMarkers(value: string, kind: 'BLOCK' | 'ENDBLOCK') {
+  return value.split(`<!--[if ${kind}]><![endif]-->`).length - 1
+}

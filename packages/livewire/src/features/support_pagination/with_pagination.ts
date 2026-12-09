@@ -19,8 +19,8 @@ export interface Paginatable<TResult> {
  *
  * Declares a real `page = 1` property (so `Post.paginate(10)`-style
  * usage works with zero extra setup, matching the official trait's
- * every example) and the navigation methods (`setPage`/`nextPage`/
- * `previousPage`/`resetPage`) plus a `paginate()` helper.
+ * every example) and the navigation methods (`setPage`/`gotoPage`/
+ * `nextPage`/`previousPage`/`resetPage`) plus a `paginate()` helper.
  *
  * Query-string sync is NOT automatic, unlike the PHP trait — a mixin
  * can declare a plain property fine, but it can't reach into a further
@@ -44,6 +44,11 @@ export function WithPagination<T extends Constructor<BaseComponent>>(Base: T) {
     /** Jump directly to a page number, floored at 1. */
     setPage(page: number, pageName: string = 'page'): void {
       ;(this as any)[pageName] = Math.max(1, page)
+    }
+
+    /** Alias of `setPage`, as in PHP Livewire (`wire:click="gotoPage(3)"`). */
+    gotoPage(page: number, pageName: string = 'page'): void {
+      this.setPage(page, pageName)
     }
 
     /** Go to the next page. */

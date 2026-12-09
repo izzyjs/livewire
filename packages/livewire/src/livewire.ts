@@ -20,7 +20,7 @@ import type {
   ComponentConstructor,
 } from './types.js'
 import { Testable } from './features/support_testing/testable.js'
-import { type ChainableTest } from './features/support_testing/base_testable.js'
+import { ChainableTest } from './features/support_testing/base_testable.js'
 import { SupportLazyLoading } from './features/support_lazy_loading/support_lazy_loading.js'
 import { SupportScriptsAndAssets } from './features/support_scripts_and_assets/support_scripts_and_assets.js'
 import { SupportStyles } from './features/support_styles/support_styles.js'
@@ -287,15 +287,8 @@ export default class Livewire {
       ctx.request.request.headers['cookie'] = cookieHeader
     }
 
-    // Handle authenticated user
-    if (this.#actingAsUser) {
-      const { user, guard } = this.#actingAsUser
-      // Auth is optional and may not be configured
-      const auth = (ctx as any).auth
-      if (auth) {
-        auth.use(guard).login(user)
-      }
-    }
+    // Handle authenticated user (applied asynchronously, before mount)
+    const actingAs = this.#actingAsUser
 
     // Capture state before reset
     const disableLazyLoading = this.#disableLazyLoading
@@ -310,7 +303,15 @@ export default class Livewire {
       SupportLazyLoading.disableForTesting()
     }
 
-    return testable.mount(params)
+    if (!actingAs) {
+      return testable.mount(params)
+    }
+
+    return new ChainableTest(
+      authenticateForTesting(this.app, ctx, actingAs.user, actingAs.guard).then(() =>
+        testable.mount(params)
+      )
+    )
   }
 
   /**
@@ -541,3 +542,32 @@ export default class Livewire {
 //     (prop) => typeof proto[prop] === 'function' && prop !== 'constructor'
 //   )
 // }
+
+/**
+ * Signs `user` in for an in-process test. The context built by `test()` has no
+ * `auth` (the auth middleware never runs), so an authenticator is created from
+ * the app's auth manager when needed. The guard is then marked as
+ * authenticated directly: in-process tests have no session store or cookie
+ * jar for `login()` to write to.
+ */
+async function authenticateForTesting(app: any, ctx: any, user: any, guard?: string) {
+  let auth = ctx.auth
+  if (!auth) {
+    if (!app?.container?.hasBinding?.('auth.manager')) {
+      throw new Error(
+        'Livewire.actingAs() needs @adonisjs/auth: register its provider to authenticate test requests'
+      )
+    }
+    const manager = await app.container.make('auth.manager')
+    auth = manager.createAuthenticator(ctx)
+    ctx.auth = auth
+  }
+
+  const guardName = guard ?? auth.defaultGuard
+  const guardInstance = auth.use(guardName)
+  guardInstance.user = user
+  guardInstance.isAuthenticated = true
+  guardInstance.authenticationAttempted = true
+  guardInstance.isLoggedOut = false
+  await auth.checkUsing([guardName])
+}

@@ -121,19 +121,17 @@ test.group('Form - Basic Usage', (group) => {
       .assertSet('submitted', true)
   })
 
-  test('form validation fails with invalid data', async ({ livewire, assert }) => {
+  test('form validation fails with invalid data', async ({ livewire }) => {
     const testable = await livewire
       .test(ContactPageComponent)
       .set('form.name', 'A') // Too short (min 2)
       .set('form.email', 'invalid-email') // Invalid email
       .set('form.message', 'Short') // Too short (min 10)
 
-    try {
-      await testable.call('submit')
-      assert.fail('Should have thrown validation error')
-    } catch (error: any) {
-      assert.exists(error.messages)
-    }
+    // As on an HTTP request, the validation error ends the action and the
+    // messages land in the error bag instead of being thrown.
+    await testable.call('submit')
+    testable.assertHasErrors(['form.name', 'form.email', 'form.message'])
   })
 
   test('form only() returns specified fields with correct types', async ({ livewire, assert }) => {

@@ -44,12 +44,46 @@ function extractDirectiveCall(template: string, tagEndIndex: number): number {
 }
 
 /**
+ * Block tags that need a matching `@end` and are not morph boundaries
+ * themselves. Used when the caller does not pass the Edge tag registry.
+ */
+const DEFAULT_BLOCK_TAGS = [
+  'component',
+  'slot',
+  'island',
+  'persist',
+  'teleport',
+  'placeholder',
+  'pushTo',
+  'pushOnceTo',
+  'can',
+  'cannot',
+  'error',
+  'inputError',
+  'flashMessage',
+]
+
+export type MorphMarkerOptions = {
+  /**
+   * Tells whether a non-dotted tag is a block tag (closed by `@end`).
+   * The Edge plugin passes the registry of registered tags. Dotted tags
+   * (`@ui.button(...)`, components used as tags) are always blocks.
+   */
+  isBlockTag?: (name: string) => boolean
+}
+
+/**
  * Tokenize and rewrite Edge template directives to inject morph HTML comment markers
  * around conditional branches and loops.
+ *
+ * Every block tag is tracked, not only the morph ones: an `@end` closes the
+ * innermost open block, so a component tag such as `@ui.menuItem(...)` nested
+ * in an `@if` must be on the stack, or its `@end` would close the `@if` and
+ * leave the markers unbalanced. Self-closing tags (`@!name(...)`) open nothing.
  */
-export function processMorphMarkers(template: string): string {
-  const directiveRegex =
-    /(?<!@)@(if|unless|each|for|elseif|else\s+if|else|endif|endunless|endeach|endfor|slot|component|island|persist|teleport|end)\b/g
+export function processMorphMarkers(template: string, options: MorphMarkerOptions = {}): string {
+  const isBlockTag = options.isBlockTag ?? ((name: string) => DEFAULT_BLOCK_TAGS.includes(name))
+  const directiveRegex = /(?<![@\w])@(!?)(else\s+if\b|[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*)/g
 
   const stack: string[] = []
   let result = ''
@@ -57,11 +91,12 @@ export function processMorphMarkers(template: string): string {
 
   let match: RegExpExecArray | null
   while ((match = directiveRegex.exec(template)) !== null) {
-    const rawTagName = match[1]
-    const tagName = rawTagName.replace(/\s+/g, '') // normalizes 'else if' to 'elseif'
+    const selfClosing = match[1] === '!'
+    const tagName = match[2].replace(/\s+/g, '') // normalizes 'else if' to 'elseif'
     const index = match.index
     const tagEndIndex = index + match[0].length
     let callEndIndex = extractDirectiveCall(template, tagEndIndex)
+    const hasCall = callEndIndex !== tagEndIndex
 
     /**
      * Edge treats a "~" right after a directive as a newline trim marker
@@ -77,7 +112,9 @@ export function processMorphMarkers(template: string): string {
 
     result += template.slice(lastIndex, index)
 
-    if (MORPH_START_TAGS.includes(tagName)) {
+    if (selfClosing) {
+      result += fullMatch
+    } else if (MORPH_START_TAGS.includes(tagName) && hasCall) {
       stack.push(tagName)
       result += `${fullMatch}\n${BLOCK_START_MARKER}`
     } else if (tagName === 'elseif' || tagName === 'else') {
@@ -97,9 +134,12 @@ export function processMorphMarkers(template: string): string {
       } else {
         result += fullMatch
       }
-    } else {
-      // Other block tags like slot, component, island, persist, teleport
+    } else if (hasCall && (tagName.includes('.') || isBlockTag(tagName))) {
+      // Other block tags: components as tags, slot, component, island, persist…
       stack.push(tagName)
+      result += fullMatch
+    } else {
+      // Inline tags (@include, @let, @svg…) and plain text such as "@handle"
       result += fullMatch
     }
 

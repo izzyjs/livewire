@@ -77,6 +77,17 @@ test.group('WithPagination (opt-in trait)', () => {
     assert.equal(component.page, 1)
   })
 
+  test('gotoPage() is an alias of setPage()', async ({ assert, cleanup }) => {
+    const { app, component } = await buildComponent()
+    cleanup(() => app.terminate())
+
+    component.gotoPage(7)
+    assert.equal(component.page, 7)
+
+    component.gotoPage(-3)
+    assert.equal(component.page, 1)
+  })
+
   test('resetPage() sets the page property back to 1', async ({ assert, cleanup }) => {
     const { app, component } = await buildComponent()
     cleanup(() => app.terminate())

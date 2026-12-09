@@ -95,6 +95,7 @@ export default class SearchPosts extends compose(Component, WithPagination) {
 | Method | Description |
 |---|---|
 | `this.setPage(page)` | Set the paginator to a specific page number (floored at `1`) |
+| `this.gotoPage(page)` | Alias of `setPage`, as in PHP Livewire |
 | `this.resetPage()` | Reset the page back to `1` |
 | `this.nextPage()` | Go to the next page |
 | `this.previousPage()` | Go to the previous page |
@@ -121,7 +122,7 @@ export default class Dashboard extends compose(Component, WithPagination) {
 <button wire:click="nextPage('invoicesPage')">Next Invoice Page</button>
 ```
 
-Each navigation method — `nextPage`, `previousPage`, `setPage`, `resetPage` — takes the property name as its last parameter, defaulting to `'page'`. Add `@url('invoices-page')` on `invoicesPage` too if you also want that one synced to the address bar.
+Each navigation method — `nextPage`, `previousPage`, `setPage`, `gotoPage`, `resetPage` — takes the property name as its last parameter, defaulting to `'page'`. Add `@url('invoices-page')` on `invoicesPage` too if you also want that one synced to the address bar.
 
 > This works differently from PHP Livewire, where a single `WithPagination` trait transparently tracks any number of named paginators internally. Here, each extra paginator is just another property you declare — `compose(Component, WithPagination)` only needs to happen once per component regardless of how many lists you paginate.
 
