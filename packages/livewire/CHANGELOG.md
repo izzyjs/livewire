@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.0.1
+
+### Patch Changes
+
+- [#3](https://github.com/izzyjs/livewire/pull/3) [`5689231`](https://github.com/izzyjs/livewire/commit/5689231641a0188318ace30dd60e8ab267ec650b) Thanks [@lncitador](https://github.com/lncitador)! - Fix unbalanced morph markers when components or block tags are nested inside `@if`/`@each`, add a `gotoPage()` alias to `WithPagination`, keep validation errors in the error bag when calling actions from `livewire.test()`, and make `livewire.actingAs()` actually authenticate the request context.
+
 ## 2.0.0
 
 ### Patch Changes
