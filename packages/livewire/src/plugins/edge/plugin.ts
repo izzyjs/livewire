@@ -154,7 +154,10 @@ export const edgePluginLivewire = (
         value.path.startsWith(`${classRoot}/`) ||
         value.path.startsWith(`${viewRoot}/`)
       if (livewireConfig?.injectMorphMarkers !== false && isLivewireTemplate) {
-        processed = processMorphMarkers(processed)
+        processed = processMorphMarkers(processed, {
+          isBlockTag: (name) =>
+            Boolean((edge.tags as Record<string, { block?: boolean }>)[name]?.block),
+        })
       }
 
       const component = getLivewireContext()?.context?.component

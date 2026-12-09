@@ -3,6 +3,7 @@ import { HttpContextFactory } from '@adonisjs/core/factories/http'
 import { Component } from '../../src/component.js'
 import { Testable } from '../../src/features/support_testing/testable.js'
 import { setupApp } from '../helpers.js'
+import vine from '@vinejs/vine'
 
 /**
  * Test component for testing feature
@@ -62,6 +63,42 @@ class CookieReadingComponent extends Component {
 
   async render() {
     return Promise.resolve(`<div>Theme: ${this.theme}</div>`)
+  }
+}
+
+/**
+ * Component that validates with rules() inside an action
+ */
+class ValidatingComponent extends Component {
+  title = ''
+  saved = false
+
+  rules() {
+    return vine.object({ title: vine.string().minLength(3) })
+  }
+
+  async save() {
+    await this.validate()
+    this.saved = true
+  }
+
+  async render() {
+    return Promise.resolve(`<div>${this.title}</div>`)
+  }
+}
+
+/**
+ * Component that reads the signed in user during mount
+ */
+class AuthReadingComponent extends Component {
+  userName = ''
+
+  async mount() {
+    this.userName = (this.ctx as any).auth?.user?.name ?? 'guest'
+  }
+
+  async render() {
+    return Promise.resolve(`<div>${this.userName}</div>`)
   }
 }
 
@@ -493,5 +530,67 @@ test.group('Livewire.test() fluent setup', (group) => {
       .mount({ name: 'Ada' })
 
     assert.equal(testable.get('mountCount'), 2)
+  })
+
+  test('call() keeps validation errors in the error bag, as an HTTP request does', async ({
+    assert,
+  }) => {
+    const testable = await livewire
+      .test(ValidatingComponent)
+      .set('title', 'x')
+      .call('save')
+      .assertHasErrors('title')
+      .assertSet('saved', false)
+      .set('title', 'Valid title')
+      .call('save')
+      .assertHasNoErrors()
+
+    assert.isTrue(testable.get('saved'))
+  })
+
+  test('call() still throws errors that are not validation errors', async ({ assert }) => {
+    await assert.rejects(() => livewire.test(ValidatingComponent).call('save', 'x').call('missing'))
+  })
+
+  test('actingAs() signs the user in when the test context has no auth', async ({ assert }) => {
+    // A stand-in for @adonisjs/auth's manager: same contract as the real one
+    // (createAuthenticator, defaultGuard, use(), checkUsing(), user).
+    const guards: Record<string, any> = {}
+    app.container.singleton('auth.manager' as any, () => ({
+      createAuthenticator() {
+        let attempted: string | undefined
+        return {
+          defaultGuard: 'web',
+          use(name = 'web') {
+            guards[name] ??= {
+              user: undefined,
+              isAuthenticated: false,
+              authenticationAttempted: false,
+              async check() {
+                return this.isAuthenticated
+              },
+            }
+            return guards[name]
+          },
+          async checkUsing(names: string[]) {
+            attempted = names[0]
+            return this.use(attempted).check()
+          },
+          get user() {
+            return attempted ? this.use(attempted).user : undefined
+          },
+        }
+      },
+    }))
+
+    const testable = await livewire.actingAs({ name: 'Ada' }).test(AuthReadingComponent)
+
+    assert.equal(testable.get('userName'), 'Ada')
+    assert.isTrue(guards.web.isAuthenticated)
+  })
+
+  test('actingAs() does not leak into the next test()', async ({ assert }) => {
+    const testable = await livewire.test(AuthReadingComponent)
+    assert.equal(testable.get('userName'), 'guest')
   })
 })
