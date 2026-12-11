@@ -28,7 +28,8 @@
     "./assembler_hooks/generate_livewire_contract": "./build/assembler_hooks/generate_livewire_contract.js",
     "./decorators": "./build/src/decorators/index.js",
     "./global": "./build/src/types/js_globals.js",
-    "./types": "./build/src/types.js"
+    "./types": "./build/src/types.js",
+    "./vite": "./build/src/vite/plugin.js"
   },
   "scripts": {
     "test": "cross-env NODE_DEBUG=adonisjs:livewire c8 npm run quick:test",

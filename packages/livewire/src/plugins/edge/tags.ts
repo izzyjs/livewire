@@ -195,7 +195,9 @@ export const livewireScriptsTag = (version: string): TagContract => ({
         '"></script>` + ' +
         '`<script${nonce} src="/livewire-transmit.js?v=' +
         version +
-        '"></script>`;' +
+        '"></script>` + ' +
+        // Development panel, when the devtools turned it on
+        '(state.livewireDevtools ? `<script${nonce} src="/__livewire/devtools.js" defer></script>` : \'\');' +
         '})()',
       token.filename,
       token.loc.start.line,

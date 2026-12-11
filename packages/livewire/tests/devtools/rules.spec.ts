@@ -12,8 +12,17 @@ import {
 } from '../../src/devtools/rules.js'
 import { describeAction, formatIssue, LivewireDevtools } from '../../src/devtools/devtools.js'
 import { TemplateSources } from '../../src/devtools/sources.js'
+import { editorUrl } from '../../src/devtools/install.js'
+import livewireVite from '../../src/vite/plugin.js'
 
-const plain = { red: String, yellow: String, cyan: String, dim: String, bold: String }
+const plain = {
+  red: String,
+  green: String,
+  yellow: String,
+  cyan: String,
+  dim: String,
+  bold: String,
+}
 
 function app() {
   const root = mkdtempSync(join(tmpdir(), 'lw-devtools-'))
@@ -297,5 +306,133 @@ test.group('devtools collector', () => {
       describeAction({ updates: { kind: 'email' }, calls: [{ method: 'save' }] }),
       'kind = "email", save()'
     )
+  })
+})
+
+test.group('devtools fixes and panel', () => {
+  test('drops issues that are gone and tells listeners', async ({ assert }) => {
+    const fs = app()
+    const output: string[] = []
+    const tools = new LivewireDevtools({
+      appRoot: fs.root,
+      viewsDir: fs.views,
+      livewireDir: fs.livewire,
+      reportFile: false,
+      print: true,
+      write: (text) => output.push(text),
+    })
+    let changes = 0
+    tools.onChange(() => changes++)
+
+    fs.write('page.edge', "<p>@svg('x')</p>")
+    tools.checkTemplates()
+    assert.equal(tools.summary().errors, 1)
+    assert.equal(tools.issues[0].source, 'template')
+
+    fs.write('page.edge', "<p>\n  @svg('x')\n</p>")
+    tools.checkTemplates()
+    assert.equal(tools.summary().errors, 0)
+    assert.match(output.join(''), /fixed: @svg is not at the start of its line/)
+
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.isAtLeast(changes, 1)
+  })
+
+  test('a page check only forgets issues of that page', ({ assert }) => {
+    const { tools } = (() => {
+      const fs = app()
+      return {
+        tools: new LivewireDevtools({
+          appRoot: fs.root,
+          viewsDir: fs.views,
+          livewireDir: fs.livewire,
+          reportFile: false,
+          print: false,
+        }),
+      }
+    })()
+    tools.checkPage('/a', '<i id="x"></i><i id="x"></i>')
+    tools.checkPage('/b', '<i id="y"></i><i id="y"></i>')
+    assert.lengthOf(tools.issues, 2)
+    tools.checkPage('/a', '<i id="x"></i>')
+    assert.deepEqual(
+      tools.issues.map((issue) => issue.url),
+      ['/b']
+    )
+  })
+
+  test('builds editor links', ({ assert }) => {
+    assert.equal(editorUrl('vscode'), 'vscode://file/{file}:{line}')
+    assert.equal(editorUrl('phpstorm'), 'phpstorm://open?file={file}&line={line}')
+    assert.equal(
+      editorUrl('idea://open?file={file}&line={line}'),
+      'idea://open?file={file}&line={line}'
+    )
+    assert.isNull(editorUrl('unknown'))
+    assert.isNull(editorUrl(false))
+  })
+})
+
+test.group('vite plugin', () => {
+  function fakeServer(root: string) {
+    const logs: Array<[string, string]> = []
+    const sent: any[] = []
+    const watchers: Record<string, (file: string) => void> = {}
+    let onConnection = () => {}
+    const server = {
+      config: {
+        root,
+        logger: {
+          info: (m: string) => logs.push(['info', m]),
+          warn: (m: string) => logs.push(['warn', m]),
+          error: (m: string) => logs.push(['error', m]),
+        },
+      },
+      watcher: { on: (event: string, fn: (file: string) => void) => (watchers[event] = fn) },
+      ws: {
+        send: (payload: any) => sent.push(payload),
+        on: (_event: string, fn: () => void) => (onConnection = fn),
+      },
+    }
+    return { server, logs, sent, watchers, connect: () => onConnection() }
+  }
+
+  test('reports a template saved with a tag that Edge prints as text', async ({ assert }) => {
+    delete (globalThis as any).__adonisLivewireDevtools
+    const fs = app()
+    fs.write('page.edge', '<p>ok</p>')
+    const fake = fakeServer(fs.root)
+    livewireVite().configureServer(fake.server as any)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    fs.write('page.edge', "<p>\n  <b>@svg('x')</b>\n</p>")
+    fake.watchers.change(join(fs.views, 'page.edge'))
+    assert.equal(fake.logs[0][0], 'error')
+    assert.include(fake.logs[0][1], 'resources/views/page.edge:2')
+
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.equal(fake.sent[0].type, 'error')
+    assert.equal(fake.sent[0].err.loc.line, 2)
+    assert.include(fake.sent[0].err.frame, "> 2 |   <b>@svg('x')</b>")
+
+    // A page reload reconnects: the overlay comes back while the error is there
+    fake.connect()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.lengthOf(fake.sent, 2)
+
+    fs.write('page.edge', "<p>\n  @svg('x')\n</p>")
+    fake.watchers.change(join(fs.views, 'page.edge'))
+    assert.match(fake.logs.at(-1)![1], /fixed/)
+    fake.connect()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.lengthOf(fake.sent, 2)
+  })
+
+  test('ignores files that are not templates', ({ assert }) => {
+    const fs = app()
+    const fake = fakeServer(fs.root)
+    livewireVite().configureServer(fake.server as any)
+    fake.watchers.change(join(fs.root, 'app/models/user.ts'))
+    assert.lengthOf(fake.logs, 0)
   })
 })

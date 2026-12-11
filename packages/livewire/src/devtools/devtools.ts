@@ -17,19 +17,34 @@ export interface DevtoolsOptions {
   write?: (text: string) => void
 }
 
+/** Where an issue was found: a rendered page, a Livewire update or a template file. */
+export type IssueSource = 'page' | 'update' | 'template'
+
 export interface ReportedIssue extends Issue {
+  /** Stable for the same problem, e.g. to follow it in the browser panel. */
+  id: string
+  source: IssueSource
   /** How many times it was seen. */
   count: number
+  lastSeen: string
 }
 
 const PALETTE = {
   red: (s: string) => `\u001b[31m${s}\u001b[39m`,
+  green: (s: string) => `\u001b[32m${s}\u001b[39m`,
   yellow: (s: string) => `\u001b[33m${s}\u001b[39m`,
   cyan: (s: string) => `\u001b[36m${s}\u001b[39m`,
   dim: (s: string) => `\u001b[2m${s}\u001b[22m`,
   bold: (s: string) => `\u001b[1m${s}\u001b[22m`,
 }
-const PLAIN = { red: String, yellow: String, cyan: String, dim: String, bold: String }
+const PLAIN = {
+  red: String,
+  green: String,
+  yellow: String,
+  cyan: String,
+  dim: String,
+  bold: String,
+}
 
 function colors() {
   if (process.env.NO_COLOR) return PLAIN
@@ -60,6 +75,9 @@ export class LivewireDevtools {
   #issues = new Map<string, ReportedIssue>()
   #baselines = new Map<string, string>()
   #writeTimer?: NodeJS.Timeout
+  #changeTimer?: NodeJS.Timeout
+  #listeners = new Set<() => void>()
+  #templatesCheckedAt = 0
 
   constructor(public options: DevtoolsOptions) {
     this.sources = new TemplateSources(options.appRoot, options.viewsDir)
@@ -80,6 +98,26 @@ export class LivewireDevtools {
   clear() {
     this.#issues.clear()
     this.#baselines.clear()
+    this.#changed()
+  }
+
+  /** Calls `listener` (at most every 100ms) when issues are added, seen again or fixed. */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  #changed() {
+    if (!this.#listeners.size || this.#changeTimer) return
+    this.#changeTimer = setTimeout(() => {
+      this.#changeTimer = undefined
+      for (const listener of this.#listeners) {
+        try {
+          listener()
+        } catch {}
+      }
+    }, 100)
+    this.#changeTimer.unref?.()
   }
 
   /** Where to look first for an issue's source: its component template, then the Livewire folder. */
@@ -113,39 +151,77 @@ export class LivewireDevtools {
     return issue
   }
 
-  /** Adds issues; returns the ones not seen before. */
-  report(issues: Issue[]): Issue[] {
+  #key(issue: Issue): string {
+    // One entry per problem: a component shown on many pages counts once, and an
+    // unstable id is the same problem whatever random ids it got this time
+    const where = issue.file ?? issue.component ?? issue.url
+    const what =
+      issue.rule === 'edge/tag-as-text' && issue.file
+        ? ''
+        : issue.rule === 'livewire/unstable-id'
+          ? issue.message
+          : issue.found ?? issue.message
+    return [issue.rule, where, issue.line, what].join('|')
+  }
+
+  #write(text: string) {
+    const write = this.options.write ?? ((chunk: string) => process.stderr.write(chunk))
+    write(text)
+  }
+
+  /**
+   * Adds issues and returns the ones not seen before. With `scope`, issues from
+   * the same source matching it and not found this time are fixed: removed.
+   */
+  report(
+    issues: Issue[],
+    source: IssueSource = 'page',
+    scope?: (issue: ReportedIssue) => boolean
+  ): Issue[] {
     const fresh: Issue[] = []
+    const seen = new Set<string>()
+    const now = new Date().toISOString()
     for (const raw of issues) {
       const issue = this.#locate(raw)
-      // One entry per problem: a component shown on many pages counts once, and an
-      // unstable id is the same problem whatever random ids it got this time
-      const where = issue.file ?? issue.component ?? issue.url
-      const what =
-        issue.rule === 'edge/tag-as-text' && issue.file
-          ? ''
-          : issue.rule === 'livewire/unstable-id'
-            ? issue.message
-            : issue.found ?? issue.message
-      const key = [issue.rule, where, issue.line, what].join('|')
+      const key = this.#key(issue)
+      seen.add(key)
       const existing = this.#issues.get(key)
       if (existing) {
         existing.count++
+        existing.lastSeen = now
         continue
       }
-      this.#issues.set(key, { ...issue, count: 1 })
+      this.#issues.set(key, { ...issue, id: key, source, count: 1, lastSeen: now })
       fresh.push(issue)
     }
-    if (fresh.length) {
-      if (this.options.print) {
-        const write = this.options.write ?? ((text: string) => process.stderr.write(text))
-        write('\n' + fresh.map((issue) => formatIssue(issue)).join('\n\n') + '\n')
-        if (this.options.reportFile) {
-          write(colors().dim(`  details: ${this.sources.relative(this.options.reportFile)}`) + '\n')
+
+    const fixed: ReportedIssue[] = []
+    if (scope) {
+      for (const [key, issue] of this.#issues) {
+        if (issue.source === source && !seen.has(key) && scope(issue)) {
+          this.#issues.delete(key)
+          fixed.push(issue)
         }
       }
-      this.#scheduleWrite()
     }
+
+    if (this.options.print) {
+      const c = colors()
+      if (fresh.length) {
+        this.#write('\n' + fresh.map((issue) => formatIssue(issue)).join('\n\n') + '\n')
+        if (this.options.reportFile) {
+          this.#write(c.dim(`  details: ${this.sources.relative(this.options.reportFile)}`) + '\n')
+        }
+      }
+      for (const issue of fixed) {
+        const where = issue.file
+          ? ` ${c.dim(`${issue.file}${issue.line ? `:${issue.line}` : ''}`)}`
+          : ''
+        this.#write(`${c.green(c.bold('✔ livewire'))}  fixed: ${issue.message}${where}\n`)
+      }
+    }
+    if (fresh.length || fixed.length) this.#scheduleWrite()
+    if (issues.length || fixed.length) this.#changed()
     return fresh
   }
 
@@ -155,7 +231,7 @@ export class LivewireDevtools {
     for (const component of extractComponents(html)) {
       if (component.id) this.#baselines.set(component.id, component.html)
     }
-    return this.report(found)
+    return this.report(found, 'page', (issue) => issue.url === url)
   }
 
   /** A component re-rendered by a Livewire update, compared with its previous render. */
@@ -172,15 +248,34 @@ export class LivewireDevtools {
     if (before)
       found.push(...findUnstableIds(before, html).map((issue) => ({ ...issue, ...context })))
     this.#baselines.set(component.id, html)
-    return this.report(found)
+    // Without an earlier render to compare with, unstable ids were not checked: keep them
+    return this.report(
+      found,
+      'update',
+      (issue) =>
+        issue.component === component.name &&
+        issue.url === url &&
+        (before !== undefined || issue.rule !== 'livewire/unstable-id')
+    )
   }
 
   /** Template checks that need no render: tags not at the start of a line, @each without wire:key. */
   checkTemplates(): Issue[] {
-    return this.report([
-      ...this.sources.findInlineTags(),
-      ...this.sources.findEachWithoutKey(this.options.livewireDir),
-    ])
+    this.#templatesCheckedAt = Date.now()
+    return this.report(
+      [
+        ...this.sources.findInlineTags(),
+        ...this.sources.findEachWithoutKey(this.options.livewireDir),
+      ],
+      'template',
+      () => true
+    )
+  }
+
+  /** `checkTemplates`, at most once per `interval` ms: templates change while the server runs. */
+  checkTemplatesThrottled(interval = 1000): Issue[] {
+    if (Date.now() - this.#templatesCheckedAt < interval) return []
+    return this.checkTemplates()
   }
 
   toJSON() {

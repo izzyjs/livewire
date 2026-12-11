@@ -2,12 +2,14 @@
 
 Some mistakes in Edge templates and Livewire components break nothing on the server: the page renders, the tests pass, and the problem only shows in the browser. An icon prints as `@svg('phone')` instead of drawing. A dropdown closes on every keystroke. A date picker forgets its value after an update.
 
-adonisjs-livewire checks for these problems in two places:
+adonisjs-livewire checks for these problems while you work and on demand:
 
-- **While you develop**: the dev server checks every page and every Livewire update it sends, and prints what it finds in the terminal running `node ace serve`.
+- **In the terminal**: the dev server checks every page and every Livewire update it sends, and prints what it finds where `node ace serve` runs.
+- **In the browser**: a panel on your pages lists those problems as they happen, the updates each component made, and the components on the page.
+- **In Vite**: an optional plugin checks templates as you save them, and shows errors in Vite's error overlay.
 - **On demand or in CI**: `node ace livewire:doctor` renders every page and component of your app and reports what it finds, with an exit code.
 
-Both also write a JSON report, so coding agents can read the same findings without a browser.
+All of them also write a JSON report, so coding agents can read the same findings without a browser.
 
 ## In the dev server
 
@@ -29,7 +31,52 @@ The second entry names the page, the component and the action (`create()`) whose
 
 The checks run after the response is sent, so they never slow down or change a response.
 
-Everything found so far is kept in `tmp/livewire-devtools.json`.
+Everything found so far is kept in `tmp/livewire-devtools.json`. When a problem goes away, after you fix a template or a page renders without it, the terminal says so:
+
+```
+✔ livewire  fixed: @svg is not at the start of its line, Edge prints it as text resources/views/livewire/activities.edge:32
+```
+
+## In the browser
+
+In development, `@livewireScripts` also loads a small panel. It shows as a button in the bottom right corner, with the number of errors and warnings; click it, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>, to open it.
+
+- **Issues** lists what the server found, live: every page you open and every update you make is checked. Show the problems of this page or of the whole app. For each one you get why it matters and how to fix it, with buttons to open the template in your editor, highlight the element on the page, and copy the issue as text to paste into a coding agent.
+- **Updates** lists the Livewire updates this page sent: component, action, time, and what the browser did with the response. `morphed` is the normal case. `12 elements replaced` means Livewire threw elements away and created them again because their id or `wire:key` changed. Anything the browser did to those elements is lost, such as an open dropdown, a typed value or a drawn picker. Click it to see one of them.
+- **Components** lists the Livewire components on the page with their current data; hover one to highlight it.
+
+The panel lives in a shadow root, so your CSS does not change it, and it moves into a modal `<dialog>` while one is open so you can still use it. It only exists when the devtools are on: in production `@livewireScripts` does not load it.
+
+## In Vite
+
+Add the plugin to `vite.config.ts` to check templates the moment you save them, without opening a page:
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import adonisjs from '@adonisjs/vite/client'
+import livewire from 'adonisjs-livewire/vite'
+
+export default defineConfig({
+  plugins: [
+    adonisjs({
+      entryPoints: ['resources/css/app.css', 'resources/js/app.js'],
+      reload: ['resources/views/**/*.edge'],
+    }),
+    livewire(),
+  ],
+})
+```
+
+When a saved template has an error, it shows in Vite's error overlay with the template lines around it, and stays there across page reloads until you fix it. Click the file name to open it in your editor.
+
+Under `node ace serve` the plugin runs in the same process as the dev server: the terminal and the browser panel update too, and nothing is printed twice. Options:
+
+| Option     | Default                      |                                     |
+| ---------- | ---------------------------- | ----------------------------------- |
+| `views`    | `'resources/views'`          | Edge views folder                   |
+| `livewire` | `'resources/views/livewire'` | Livewire templates folder           |
+| `overlay`  | `true`                       | Show errors in Vite's error overlay |
 
 ## `livewire:doctor`
 
@@ -138,6 +185,11 @@ export default defineConfig({
     enabled: true,
     // Report written by the dev server; false writes none
     reportFile: 'tmp/livewire-devtools.json',
+    // The browser panel
+    panel: true,
+    // Editor of "Open in editor": vscode, cursor, windsurf, zed, phpstorm, webstorm,
+    // sublime, or a URL such as 'idea://open?file={file}&line={line}'; false hides it
+    editor: 'vscode',
   },
 })
 ```

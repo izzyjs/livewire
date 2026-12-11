@@ -106,6 +106,16 @@ export const defaultConfig = {
      * JSON report, relative to the app root. `false` writes none.
      */
     reportFile: 'tmp/livewire-devtools.json' as string | false,
+    /**
+     * The panel shown on pages with `@livewireScripts` while the checks are on.
+     */
+    panel: true,
+    /**
+     * Editor that "Open in editor" links open: vscode, cursor, windsurf, zed,
+     * phpstorm, webstorm, sublime, or a URL with `{file}` and `{line}`, e.g.
+     * `'idea://open?file={file}&line={line}'`. `false` shows no link.
+     */
+    editor: 'vscode' as string | false,
     doctor: {
       /**
        * Logs in before visiting pages behind authentication: the doctor
