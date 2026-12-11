@@ -141,6 +141,13 @@ export default class LivewireProvider {
       edge.global('livewireCspNonce', config.csp.nonce)
     }
 
+    /**
+     * Development checks (Edge tags shown as text, ids that change on every
+     * render, @each without wire:key), printed where the dev server runs.
+     */
+    const { installDevtools } = await import('../src/devtools/install.js')
+    await installDevtools(this.app, config)
+
     debug('Livewire provider booted successfully')
 
     router.get('/livewire.css', async ({ response }) => {
