@@ -90,6 +90,47 @@ export const defaultConfig = {
      */
     cleanupRetentionHours: 24,
   },
+  /**
+   * Development checks: problems in rendered pages and Livewire updates
+   * (an Edge tag shown as text, an element Livewire replaces on every update
+   * because its id changes, an @each without wire:key) are printed where the
+   * dev server runs and kept in `reportFile` for agents. Also used by
+   * `node ace livewire:doctor`.
+   */
+  devtools: {
+    /**
+     * `undefined` turns the checks on in development only.
+     */
+    enabled: undefined as boolean | undefined,
+    /**
+     * JSON report, relative to the app root. `false` writes none.
+     */
+    reportFile: 'tmp/livewire-devtools.json' as string | false,
+    /**
+     * The panel shown on pages with `@livewireScripts` while the checks are on.
+     */
+    panel: true,
+    /**
+     * Editor that "Open in editor" links open: vscode, cursor, windsurf, zed,
+     * phpstorm, webstorm, sublime, or a URL with `{file}` and `{line}`, e.g.
+     * `'idea://open?file={file}&line={line}'`. `false` shows no link.
+     */
+    editor: 'vscode' as string | false,
+    doctor: {
+      /**
+       * Logs in before visiting pages behind authentication: the doctor
+       * opens `path`, fills `fields` and submits the form, with its CSRF
+       * token. Use a local demo account.
+       */
+      login: undefined as { path: string; fields: Record<string, string> } | undefined,
+      /**
+       * Extra URLs to visit (e.g. routes with parameters), and patterns of
+       * URLs to skip. GET routes without parameters are visited anyway.
+       */
+      visit: [] as string[],
+      skip: [] as string[],
+    },
+  },
 }
 
 export type Config = typeof defaultConfig
@@ -109,6 +150,9 @@ export type PartialConfig = {
   temporaryFileUpload?: Partial<Config['temporaryFileUpload']>
   csp?: {
     nonce?: string | (() => string)
+  }
+  devtools?: Partial<Omit<Config['devtools'], 'doctor'>> & {
+    doctor?: Partial<Config['devtools']['doctor']>
   }
 }
 
@@ -131,6 +175,14 @@ export function defineConfig(config: PartialConfig): Config {
     temporaryFileUpload: {
       ...defaultConfig.temporaryFileUpload,
       ...(config.temporaryFileUpload || {}),
+    },
+    devtools: {
+      ...defaultConfig.devtools,
+      ...(config.devtools || {}),
+      doctor: {
+        ...defaultConfig.devtools.doctor,
+        ...(config.devtools?.doctor || {}),
+      },
     },
   }
 }

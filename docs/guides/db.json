@@ -413,6 +413,11 @@
         "contentPath": "./understanding_nesting.md"
       },
       {
+        "title": "Devtools",
+        "permalink": "devtools",
+        "contentPath": "./devtools.md"
+      },
+      {
         "title": "Troubleshooting",
         "permalink": "troubleshooting",
         "contentPath": "./troubleshooting.md"

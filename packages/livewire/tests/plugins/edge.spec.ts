@@ -75,6 +75,26 @@ test.group('Edge plugin', () => {
     assert.include(html, 'data-navigate-once="true"')
   })
 
+  test('@livewireScripts loads the devtools panel only when it is turned on', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+
+    const livewire = new LivewireFactory(app).create()
+    const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
+
+    const off = await edge.renderRaw('@livewireScripts()', { request: { csrfToken: '' } })
+    assert.notInclude(off, '/__livewire/devtools.js')
+
+    const on = await edge.renderRaw('@livewireScripts()', {
+      request: { csrfToken: '' },
+      livewireDevtools: true,
+    })
+    assert.include(on, '<script src="/__livewire/devtools.js" defer></script>')
+  })
+
   test('@livewireScripts should include version in URL', async ({ assert, cleanup }) => {
     const { app } = await setupApp()
     cleanup(() => app.terminate())

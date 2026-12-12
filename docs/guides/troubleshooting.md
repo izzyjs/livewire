@@ -4,6 +4,8 @@ Here at adonisjs-livewire, we try to remove problems from your pathway before yo
 
 Here are some common errors and scenarios you may encounter in your adonisjs-livewire apps.
 
+Many of them are caught for you: the dev server prints them in the terminal as they happen, and `node ace livewire:doctor` checks the whole app. See [Devtools](devtools).
+
 ## Component mismatches
 
 When interacting with Livewire components on your page, you may encounter odd behavior or error messages like the following:
