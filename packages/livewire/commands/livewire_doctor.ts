@@ -1,6 +1,7 @@
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import { type CommandOptions } from '@adonisjs/core/types/ace'
 import { createServer, type Server } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { defaultConfig, type Config } from '../src/define_config.js'
 import { createDevtools, devtoolsConfig } from '../src/devtools/install.js'
@@ -93,7 +94,7 @@ export default class LivewireDoctor extends BaseCommand {
     'Starts the app in this process, visits every GET route without parameters, sends',
     'a $refresh to every Livewire component on them and checks what comes back (ids that change between renders included). Exits with code 1 on errors.',
     '',
-    'Pages behind a login: set devtools.doctor.login in config/livewire.ts.',
+    'Pages behind a login: set devtools.doctor.user (or devtools.doctor.login) in config/livewire.ts.',
   ]
 
   static options: CommandOptions = {
@@ -126,6 +127,9 @@ export default class LivewireDoctor extends BaseCommand {
     const settings = devtoolsConfig(config)
     const devtools = createDevtools(this.app, config, { print: false, reportFile: this.report })
 
+    // Signing in as a user goes through a route only this process has, behind a random path
+    const signIn = settings.doctor.user ? await this.#signInRoute(settings.doctor) : undefined
+
     const server = await this.app.container.make('server')
     await server.boot()
     const http: Server = createServer(server.handle.bind(server))
@@ -134,7 +138,8 @@ export default class LivewireDoctor extends BaseCommand {
     const client = new Client(base)
 
     try {
-      if (settings.doctor.login) await this.#login(client, settings.doctor.login)
+      if (signIn) await this.#signIn(client, signIn)
+      else if (settings.doctor.login) await this.#login(client, settings.doctor.login)
       const urls = this.only?.length ? this.only : await this.#urls(settings.doctor)
       this.#say(this.colors.dim(`Rendering ${urls.length} page${urls.length === 1 ? '' : 's'}…`))
 
@@ -187,6 +192,42 @@ export default class LivewireDoctor extends BaseCommand {
     }
 
     if (errors || (this.strict && warnings)) this.exitCode = 1
+  }
+
+  /** Registers the route that logs the configured user in; returns its path. */
+  async #signInRoute(doctor: Config['devtools']['doctor']): Promise<string> {
+    const router = await this.app.container.make('router')
+    const path = `/__livewire/doctor/sign-in/${randomUUID()}`
+    router.get(path, async (ctx) => {
+      const auth = (ctx as any).auth
+      if (!auth) return ctx.response.status(500).send('auth-missing')
+      const user = await doctor.user!()
+      if (!user) return ctx.response.status(404).send('user-missing')
+      await auth.use(doctor.guard).login(user)
+      return ctx.response.send('signed-in')
+    })
+    return path
+  }
+
+  async #signIn(client: Client, path: string) {
+    let body = ''
+    try {
+      const result = await client.request(path)
+      body = result.body
+    } catch (error) {
+      body = (error as Error).message
+    }
+    if (body === 'signed-in') {
+      this.#say(this.colors.dim('Signed in as devtools.doctor.user'))
+      return
+    }
+    const reason =
+      body === 'auth-missing'
+        ? 'ctx.auth is missing: is the auth initialize middleware registered on the router?'
+        : body === 'user-missing'
+          ? 'devtools.doctor.user returned no user'
+          : 'the login failed (see the server log)'
+    this.logger.warning(`Could not sign in: ${reason}. Pages behind a login will be skipped`)
   }
 
   async #login(client: Client, login: { path: string; fields: Record<string, string> }) {
