@@ -1,5 +1,24 @@
 # adonisjs-livewire
 
+## 2.1.0
+
+### Minor Changes
+
+- [#7](https://github.com/izzyjs/livewire/pull/7) [`3d660e4`](https://github.com/izzyjs/livewire/commit/3d660e4fa0eeae4f2ee8704c9324dd8e84f1f60b) Thanks [@lncitador](https://github.com/lncitador)! - `livewire:doctor` can sign in as a user without a login form: set `devtools.doctor.user` to a function that returns one, and optionally `devtools.doctor.guard`.
+
+- [#5](https://github.com/izzyjs/livewire/pull/5) [`3934a48`](https://github.com/izzyjs/livewire/commit/3934a48a01becd4f07dbdb50c4681418c667bec4) Thanks [@lncitador](https://github.com/lncitador)! - Add devtools that catch rendering problems the server cannot see:
+
+  - The dev server checks pages, Livewire updates and templates, and prints what it finds in the terminal, with the template line.
+  - A panel on your pages lists the issues live, the updates each component made (including elements Livewire had to replace), and the components on the page.
+  - `node ace livewire:doctor` checks the whole app for CI and agents.
+  - The `adonisjs-livewire/vite` plugin checks templates on save and shows errors in Vite's overlay.
+
+  It reports Edge tags printed as text, ids that change on every render, `@each` without `wire:key`, duplicate ids and failing updates.
+
+### Patch Changes
+
+- [#3](https://github.com/izzyjs/livewire/pull/3) [`fee9f27`](https://github.com/izzyjs/livewire/commit/fee9f27d9916266be1e8bb8f43796e5ba1b228db) Thanks [@lncitador](https://github.com/lncitador)! - Fix unbalanced morph markers when components or block tags are nested inside `@if`/`@each`, add a `gotoPage()` alias to `WithPagination`, keep validation errors in the error bag when calling actions from `livewire.test()`, and make `livewire.actingAs()` actually authenticate the request context.
+
 ## 2.0.1
 
 ### Patch Changes
