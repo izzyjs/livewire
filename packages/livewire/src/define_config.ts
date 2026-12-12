@@ -124,6 +124,17 @@ export const defaultConfig = {
        */
       login: undefined as { path: string; fields: Record<string, string> } | undefined,
       /**
+       * Signs in as this user without a login form: return a user of your auth
+       * provider, e.g. `() => User.findByOrFail('email', 'demo@example.com')`.
+       * The doctor logs them in with `auth.use(guard).login(user)`, through a
+       * route that only exists in its own process. Takes precedence over `login`.
+       */
+      user: undefined as (() => unknown) | undefined,
+      /**
+       * Auth guard `user` is logged in with. The default guard when not set.
+       */
+      guard: undefined as string | undefined,
+      /**
        * Extra URLs to visit (e.g. routes with parameters), and patterns of
        * URLs to skip. GET routes without parameters are visited anyway.
        */

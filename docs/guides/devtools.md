@@ -115,14 +115,16 @@ It exits with code `1` when it finds an error, so it can fail a CI job.
 
 ### Pages behind a login
 
-Give the doctor a login form to fill in, with a user that exists in your development database:
+The doctor visits pages like a signed-out visitor, so pages behind the `auth` middleware redirect it to the login page and are skipped. Tell it which user to be:
 
 ```ts
 // config/livewire.ts
+import User from '#models/user'
+
 export default defineConfig({
   devtools: {
     doctor: {
-      login: { path: '/login', fields: { email: 'demo@example.com', password: 'password' } },
+      user: () => User.findByOrFail('email', 'demo@example.com'),
       // URLs no route lists, and URLs to leave out (`*` matches anything)
       visit: ['/deals/1'],
       skip: ['/logout', '/admin/*'],
@@ -131,7 +133,15 @@ export default defineConfig({
 })
 ```
 
-The doctor reads the `_csrf` field from the form, posts it with your fields, and keeps the session cookie for the following pages.
+No password or login form is involved. The doctor adds a route that only exists in its own process, behind a random URL. That route calls `auth.use(guard).login(user)`, the same call your login controller makes, and the doctor keeps the session cookie for the pages that follow. It works with any session store and any way your users normally sign in: social login, magic links or two-factor. Set `guard` to use a guard other than the default.
+
+If you would rather go through your real login form, give its path and fields instead. The doctor reads the `_csrf` field from the form and posts it with your fields:
+
+```ts
+doctor: {
+  login: { path: '/login', fields: { email: 'demo@example.com', password: 'password' } },
+}
+```
 
 ## What is checked
 
