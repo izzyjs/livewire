@@ -17,6 +17,8 @@ import { lifecycle } from './lifecycle.js'
 import { getLivewireContext } from '../store.js'
 import { componentMeta } from './components.js'
 import { markTemplateSource } from './source_marks.js'
+import { McpServer, mcpState } from './mcp.js'
+import { RequestHistory } from './history.js'
 
 export function devtoolsConfig(config: Partial<Config>): Config['devtools'] {
   return {
@@ -144,14 +146,15 @@ async function registerPanelRoutes(
   app: ApplicationService,
   devtools: LivewireDevtools,
   panel: DevtoolsPanel,
-  settings: Config['devtools']
+  settings: Config['devtools'],
+  token: string
 ) {
   const router = await app.container.make('router')
   const script = readFileSync(
     fileURLToPath(new URL('../../assets/livewire-devtools.js', import.meta.url)),
     'utf-8'
   )
-  const allowed = createAccessCheck(randomBytes(9).toString('base64url'))
+  const allowed = createAccessCheck(token)
 
   router.get('/__livewire/devtools.js', async ({ response }) => {
     response.type('text/javascript')
@@ -249,6 +252,21 @@ export function resolveAxe(appRoot: string): string | null {
   }
 }
 
+/** Scripts, styles and images (Livewire's own included): not worth a Timeline entry. */
+const STATIC_FILE = /\.(?:js|mjs|css|map|ico|png|jpe?g|gif|svg|webp|avif|woff2?|ttf)$/i
+
+/** Version of adonisjs-livewire, for the MCP handshake. */
+function packageVersion(): string {
+  // build/src/devtools in the package, src/devtools in this repository
+  for (const path of ['../../../package.json', '../../package.json']) {
+    try {
+      const pkg = JSON.parse(readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf-8'))
+      if (pkg.name === 'adonisjs-livewire') return pkg.version
+    } catch {}
+  }
+  return '0.0.0'
+}
+
 /** Whether a Lucid connection reports its queries (`debug: true`). */
 export function lucidDebugOn(app: ApplicationService) {
   try {
@@ -290,6 +308,21 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
   app.container.singleton('livewire.devtools.profiler' as any, () => profiler)
   lifecycle.record = (ctx, record) => profiler.recordLifecycle(ctx, record)
 
+  // Requests kept across restarts: the History tab and `search_history`
+  let history: RequestHistory | undefined
+  if (settings.history) {
+    const { file, keep } = { ...(defaultConfig.devtools.history as any), ...settings.history }
+    history = new RequestHistory(
+      {
+        file: isAbsolute(file) ? file : app.makePath(file),
+        keep: Math.max(Number(keep) || 0, 1),
+        maxQueries: 200,
+      },
+      profiler.options
+    ).load()
+    profiler.onComplete((summary, profile) => history!.add(profile, summary))
+  }
+
   if (settings.panel) {
     const panel = new DevtoolsPanel()
     profiler.onComplete((summary) => panel.broadcast('request', summary))
@@ -302,13 +335,22 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
       doctorReport: 'tmp/livewire-doctor.json',
       router: await app.container.make('router'),
       profiler,
+      history,
       queriesOn: () => lucidDebugOn(app),
       resolveAxe: () => resolveAxe(appRoot),
       componentMeta: async (name) =>
         componentMeta((await app.container.make('livewire')) as any, appRoot, name),
     })
     app.container.singleton('livewire.devtools.panel' as any, () => panel)
-    await registerPanelRoutes(app, devtools, panel, settings)
+    const token = randomBytes(9).toString('base64url')
+    await registerPanelRoutes(app, devtools, panel, settings, token)
+
+    // MCP for coding agents: a server middleware, so the router's CSRF check never sees it
+    if (settings.mcp) {
+      mcpState.server = new McpServer(panel, { version: packageVersion(), token })
+      const server = await app.container.make('server')
+      server.use([() => import('./mcp_middleware.js')])
+    }
     edge.global('livewireDevtools', true)
   }
 
@@ -317,7 +359,8 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
     'http:request_completed',
     ({ ctx, duration }: { ctx: HttpContext; duration?: [number, number] }) => {
       try {
-        if (!ctx.request.url().startsWith('/__livewire/'))
+        const url = ctx.request.url()
+        if (!url.startsWith('/__livewire/') && !STATIC_FILE.test(url))
           profiler.complete(ctx, duration ? duration[0] * 1e3 + duration[1] / 1e6 : 0)
       } catch {}
       try {

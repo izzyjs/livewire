@@ -28,6 +28,8 @@
     { id: 'overview', title: 'Overview', order: 10, source: 'adonisjs-livewire', builtin: true },
     { id: 'issues', title: 'Issues', order: 20, source: 'adonisjs-livewire', builtin: true },
     { id: 'timeline', title: 'Timeline', order: 30, source: 'adonisjs-livewire', builtin: true },
+    { id: 'history', title: 'History', order: 35, source: 'adonisjs-livewire', builtin: true },
+    { id: 'recorder', title: 'Recorder', order: 38, source: 'adonisjs-livewire', builtin: true },
     {
       id: 'components',
       title: 'Components',
@@ -72,6 +74,14 @@
     edits: {},
     editErrors: {},
     a11y: { info: null, running: false, result: null, error: null, picked: null, auto: false },
+    recorder: restoreRecorder(),
+    history: {
+      filter: { q: '', kind: '', errors: false, slow: false, repeated: false },
+      result: null,
+      error: null,
+      picked: null,
+      loading: false,
+    },
   }
 
   const persist = () =>
@@ -79,6 +89,38 @@
       STORE,
       JSON.stringify({ open: state.open, tab: state.tab, scope: state.scope })
     )
+
+  const RECORDER_STORE = 'livewire-devtools:recorder'
+  const REPLAY_STORE = 'livewire-devtools:replay'
+  /** A recording in progress survives a reload of the same page. */
+  function restoreRecorder() {
+    const base = {
+      recording: false,
+      url: null,
+      steps: [],
+      name: '',
+      list: null,
+      error: null,
+      picked: null,
+      detail: null,
+      test: null,
+      replay: null,
+    }
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(RECORDER_STORE) || 'null')
+      if (saved?.recording && saved.url === location.pathname + location.search)
+        return { ...base, recording: true, url: saved.url, steps: saved.steps || [] }
+    } catch {}
+    return base
+  }
+  function persistRecorder() {
+    const { recording, url, steps } = state.recorder
+    try {
+      if (recording)
+        sessionStorage.setItem(RECORDER_STORE, JSON.stringify({ recording, url, steps }))
+      else sessionStorage.removeItem(RECORDER_STORE)
+    } catch {}
+  }
 
   function restoreTimeline() {
     try {
@@ -551,6 +593,7 @@
       }
       state.timeline.unshift(entry)
       state.timeline.length = Math.min(state.timeline.length, 50)
+      const step = recordStep(component, commit, entry.before)
       render()
       succeed(({ effects }) => {
         entry.ms = Math.round(performance.now() - entry.started)
@@ -568,12 +611,17 @@
             reportLostState(entry, entry.lost)
           }
           entry.diff = diff(entry.before, clone(component.canonical ?? component.snapshot?.data))
+          if (step) {
+            step.after = clone(component.canonical ?? component.snapshot?.data)
+            persistRecorder()
+          }
           delete entry.before
           persistTimeline()
           render()
         }, 0)
       })
       fail(() => {
+        if (step) step.failed = true
         entry.ms = Math.round(performance.now() - entry.started)
         entry.status = 'failed'
         delete entry.before
@@ -739,6 +787,8 @@
     if (state.tab === 'overview') loadOverview()
     else if (state.tab === 'routes') loadRoutes()
     else if (state.tab === 'a11y' && !state.a11y.info) loadA11y()
+    else if (state.tab === 'history') loadHistory()
+    else if (state.tab === 'recorder') loadRecordings()
     else if (state.tab === 'commands') loadCommands()
   }
 
@@ -2093,6 +2143,706 @@
     axeTimer = setTimeout(runAxe, 400)
   }
 
+  // ---- Recorder: what you do on the page, to play again or turn into a test
+
+  const UPLOAD_CALL = /^_(start|finish|remove)Upload|^_uploadErrored/
+  /** Livewire's own methods: the update carries what they did. */
+  const INTERNAL_CALLS = new Set(['$set', '$toggle', '$commit', '$sync'])
+
+  /** A step of the recording in progress, from a commit; null when not recording. */
+  function recordStep(component, commit, before) {
+    const recorder = state.recorder
+    if (!recorder.recording || recorder.replay?.running) return null
+    const same = window.Livewire.all().filter((item) => item.name === component.name)
+    const updates = clone(commit.updates || {})
+    const calls = (commit.calls || []).map((call) => ({
+      method: call.method,
+      params: clone(call.params || []),
+    }))
+    const step = {
+      component: component.name,
+      index: Math.max(
+        same.findIndex((item) => item.id === component.id),
+        0
+      ),
+      updates,
+      calls,
+      before,
+      replayable: !(
+        calls.some((call) => UPLOAD_CALL.test(call.method)) ||
+        Object.values(updates).some(
+          (value) => typeof value === 'string' && value.startsWith('livewire-file:')
+        )
+      ),
+    }
+    recorder.steps.push(step)
+    persistRecorder()
+    return step
+  }
+
+  const stepText = (step) => {
+    const parts = [
+      ...Object.entries(step.updates).map(([key, value]) => `${key} = ${show(value)}`),
+      ...step.calls
+        .filter((call) => !INTERNAL_CALLS.has(call.method))
+        .map((call) => `${call.method}(${call.params.map(show).join(', ')})`),
+    ]
+    return parts.join(', ') || '$refresh()'
+  }
+
+  function startRecording() {
+    Object.assign(state.recorder, {
+      recording: true,
+      url: location.pathname + location.search,
+      steps: [],
+      name: '',
+      picked: null,
+      detail: null,
+      test: null,
+      replay: null,
+    })
+    persistRecorder()
+    render()
+  }
+  function stopRecording(discard = false) {
+    const recorder = state.recorder
+    recorder.recording = false
+    if (discard) recorder.steps = []
+    persistRecorder()
+    render()
+  }
+  async function saveRecording() {
+    const recorder = state.recorder
+    try {
+      const saved = await rpc('livewire:recordings.save', {
+        name: recorder.name || `Recording of ${recorder.url}`,
+        url: recorder.url,
+        steps: recorder.steps.filter((step) => !step.failed),
+      })
+      recorder.steps = []
+      recorder.recording = false
+      persistRecorder()
+      toast(`Saved "${saved.name}"`)
+      await loadRecordings()
+      pickRecording(saved.id)
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+
+  async function loadRecordings() {
+    try {
+      state.recorder.list = (await rpc('livewire:recordings')).recordings
+      state.recorder.error = null
+    } catch (error) {
+      state.recorder.error = error.message
+    }
+    render()
+    resumeReplay()
+  }
+  async function pickRecording(id) {
+    const recorder = state.recorder
+    recorder.picked = id
+    recorder.test = null
+    if (recorder.replay?.id !== id) recorder.replay = null
+    recorder.detail = null
+    render()
+    try {
+      recorder.detail = await rpc('livewire:recordings.get', { id })
+    } catch (error) {
+      toast(error.message)
+    }
+    render()
+  }
+  async function showTest(id) {
+    try {
+      state.recorder.test = await rpc('livewire:recordings.test', { id })
+    } catch (error) {
+      toast(error.message)
+    }
+    render()
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
+  const REAL =
+    'Each step goes to the server for real: what the actions save, send or delete happens again.'
+
+  /** An empty field and null are the same value to a form: `""` and `null` compare equal. */
+  const blankAsNull = (value) =>
+    value === '' || value === undefined
+      ? null
+      : Array.isArray(value)
+        ? value.map(blankAsNull)
+        : value && typeof value === 'object'
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, blankAsNull(item)]))
+          : value
+
+  /**
+   * Plays a recording on this page: each step sets the same properties and calls the same
+   * methods through `$wire`, then compares the component's data with what was recorded.
+   */
+  async function replay(recording, confirmed = false) {
+    const here = location.pathname + location.search
+    if (here !== recording.url) {
+      if (
+        !confirm(
+          `This recording starts on ${recording.url}. Open it and play the recording? ${REAL}`
+        )
+      )
+        return
+      sessionStorage.setItem(REPLAY_STORE, recording.id)
+      location.href = recording.url
+      return
+    }
+    if (!confirmed && !confirm(`Play this recording? ${REAL}`)) return
+    const run = { id: recording.id, running: true, results: [] }
+    state.recorder.replay = run
+    render()
+    for (const step of recording.steps) {
+      if (step.replayable === false) {
+        run.results.push({ status: 'skipped', message: 'A file upload: not played again' })
+        render()
+        continue
+      }
+      const named = window.Livewire.all().filter((item) => item.name === step.component)
+      const component = named[step.index] || named[0]
+      if (!component) {
+        run.results.push({ status: 'failed', message: `${step.component} is not on this page` })
+        render()
+        continue
+      }
+      const wire = component.$wire
+      try {
+        for (const [key, value] of Object.entries(step.updates)) await wire.$set(key, value, false)
+        const calls = step.calls.filter((call) => !INTERNAL_CALLS.has(call.method))
+        if (calls.length)
+          await Promise.all(
+            calls.map((call) =>
+              call.method === '$refresh' ? wire.$refresh() : wire.$call(call.method, ...call.params)
+            )
+          )
+        else if (Object.keys(step.updates).length) await wire.$commit()
+        else await wire.$refresh()
+        await settle()
+        const now = clone(component.canonical ?? component.snapshot?.data)
+        const changes = step.after ? diff(blankAsNull(step.after), blankAsNull(now)) : []
+        run.results.push(
+          changes.length
+            ? { status: 'diff', message: `${plural(changes.length, 'value')} differ`, changes }
+            : { status: 'ok', message: 'Same data as recorded' }
+        )
+      } catch (error) {
+        run.results.push({ status: 'failed', message: error?.message || 'The update failed' })
+      }
+      render()
+    }
+    run.running = false
+    const failed = run.results.filter((result) => result.status !== 'ok').length
+    toast(
+      failed
+        ? `Replay finished · ${plural(failed, 'step')} to look at`
+        : 'Replay finished · all steps match'
+    )
+    render()
+  }
+
+  /** Picks up a replay that had to open the recording's page first. */
+  async function resumeReplay() {
+    const id = sessionStorage.getItem(REPLAY_STORE)
+    if (!id || !window.Livewire?.all) return
+    sessionStorage.removeItem(REPLAY_STORE)
+    try {
+      const recording = await rpc('livewire:recordings.get', { id })
+      state.open = true
+      state.tab = 'recorder'
+      persist()
+      await pickRecording(id)
+      await settle()
+      replay(recording, true)
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+
+  const RESULT_LEVEL = { ok: 'ok', diff: 'warning', failed: 'error', skipped: 'warning' }
+
+  function recordingDetail() {
+    const recorder = state.recorder
+    const recording = recorder.detail
+    if (!recording) return h('div', { class: 'detail' }, h('div', { class: 'dim' }, 'Loading…'))
+    const run = recorder.replay?.id === recording.id ? recorder.replay : null
+    return h(
+      'div',
+      { class: 'detail' },
+      h('div', { class: 'detail-head' }, h('h2', {}, recording.name)),
+      h(
+        'div',
+        { class: 'mono dim' },
+        `${recording.url} · ${plural(recording.steps.length, 'step')} · ${dateTime(recording.createdAt)}`
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        h(
+          'button',
+          { disabled: run?.running, onclick: () => replay(recording) },
+          run?.running ? 'Replaying…' : 'Replay'
+        ),
+        h('button', { class: 'ghost', onclick: () => showTest(recording.id) }, 'Export as test'),
+        h(
+          'button',
+          {
+            class: 'ghost',
+            onclick: async () => {
+              if (!confirm(`Delete "${recording.name}"?`)) return
+              await rpc('livewire:recordings.delete', { id: recording.id }).catch((error) =>
+                toast(error.message)
+              )
+              recorder.picked = null
+              recorder.detail = null
+              loadRecordings()
+            },
+          },
+          'Delete'
+        )
+      ),
+      recorder.test
+        ? [
+            h('h4', {}, `Japa test · ${recorder.test.file}`),
+            h('pre', { class: 'code mono' }, recorder.test.code),
+            h(
+              'div',
+              { class: 'actions' },
+              h('button', { onclick: () => copy(recorder.test.code, 'Test copied') }, 'Copy'),
+              h(
+                'span',
+                { class: 'dim small' },
+                'Starts from what mount() gives: add mount props and actingAs(user) if the page needs them.'
+              )
+            ),
+          ]
+        : null,
+      h('h4', {}, 'Steps'),
+      h(
+        'ol',
+        { class: 'steps' },
+        recording.steps.map((step, index) => {
+          const result = run?.results[index]
+          return h(
+            'li',
+            {},
+            h(
+              'div',
+              { class: 'step-line' },
+              result
+                ? h('span', { class: `level ${RESULT_LEVEL[result.status]}` }, result.status)
+                : run?.running && index === run.results.length
+                  ? h('span', { class: 'level warning' }, '…')
+                  : null,
+              h('span', { class: 'mono' }, stepText(step)),
+              h('span', { class: 'dim small' }, ` · ${step.component}`),
+              step.replayable === false ? h('span', { class: 'warn small' }, ' · upload') : null
+            ),
+            result && result.status !== 'ok'
+              ? h('div', { class: 'dim small' }, result.message)
+              : null,
+            result?.changes
+              ? h(
+                  'div',
+                  { class: 'diff mono small' },
+                  result.changes.map((change) =>
+                    h('div', {}, `${change.path}: recorded ${change.from}, now ${change.to}`)
+                  )
+                )
+              : null
+          )
+        })
+      )
+    )
+  }
+
+  function recorderView() {
+    const recorder = state.recorder
+    const toolbar = recorder.recording
+      ? h(
+          'div',
+          { class: 'toolbar' },
+          h('span', { class: 'rec' }, '● Recording'),
+          h(
+            'span',
+            { class: 'dim small' },
+            `${recorder.url} · ${plural(recorder.steps.length, 'step')}`
+          ),
+          h('input', {
+            'class': 'field',
+            'data-key': 'recording-name',
+            'placeholder': 'Name, e.g. Complete an activity',
+            'aria-label': 'Recording name',
+            'value': recorder.name,
+            'oninput': (event) => (recorder.name = event.target.value),
+          }),
+          h('div', { class: 'grow' }),
+          h(
+            'button',
+            { disabled: !recorder.steps.length, onclick: saveRecording },
+            'Stop and save'
+          ),
+          h('button', { class: 'ghost', onclick: () => stopRecording(true) }, 'Discard')
+        )
+      : h(
+          'div',
+          { class: 'toolbar' },
+          h(
+            'button',
+            { class: 'ghost', onclick: startRecording },
+            h('span', { class: 'rec' }, '●'),
+            ' Record'
+          ),
+          h(
+            'span',
+            { class: 'dim small' },
+            'Records each Livewire update you make on this page: properties set and methods called.'
+          ),
+          h('div', { class: 'grow' }),
+          h('button', { class: 'ghost', onclick: loadRecordings }, 'Refresh')
+        )
+
+    if (recorder.recording)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        recorder.steps.length
+          ? h(
+              'ol',
+              { class: 'steps padded' },
+              recorder.steps.map((step) =>
+                h(
+                  'li',
+                  {},
+                  h(
+                    'div',
+                    { class: 'step-line' },
+                    h('span', { class: 'mono' }, stepText(step)),
+                    h('span', { class: 'dim small' }, ` · ${step.component}`),
+                    step.failed ? h('span', { class: 'warn small' }, ' · failed, left out') : null
+                  )
+                )
+              )
+            )
+          : h('div', { class: 'empty' }, 'Use the page: each update shows up here.')
+      )
+
+    const list = recorder.list
+    if (recorder.error)
+      return h('div', { class: 'issues' }, toolbar, h('div', { class: 'empty' }, recorder.error))
+    if (!list)
+      return h('div', { class: 'issues' }, toolbar, h('div', { class: 'empty' }, 'Loading…'))
+    if (!list.length)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h(
+          'div',
+          { class: 'empty' },
+          h('strong', {}, 'No recordings yet'),
+          h(
+            'span',
+            {},
+            'Record what you do on a page, then replay it after a change to see if the data still comes out the same, or export it as a Japa test.'
+          )
+        )
+      )
+    const current = list.find((item) => item.id === recorder.picked) || list[0]
+    if (current.id !== recorder.picked) setTimeout(() => pickRecording(current.id), 0)
+    return h(
+      'div',
+      { class: 'issues' },
+      toolbar,
+      h(
+        'div',
+        { class: 'split' },
+        h(
+          'div',
+          { class: 'list' },
+          list.map((item) =>
+            h(
+              'button',
+              {
+                class: `row${item === current ? ' active' : ''}`,
+                onclick: () => pickRecording(item.id),
+              },
+              h(
+                'span',
+                { class: 'row-text' },
+                h('span', { class: 'row-title' }, item.name),
+                h(
+                  'span',
+                  { class: 'row-where mono' },
+                  `${item.url} · ${plural(item.steps, 'step')} · ${item.components.join(', ')}`
+                )
+              )
+            )
+          )
+        ),
+        recordingDetail()
+      )
+    )
+  }
+
+  // ---- History: requests kept by the server across restarts
+
+  let historySeq = 0
+  /** Loads the first page, or the next one with `more`. */
+  async function loadHistory(more = false) {
+    const history = state.history
+    const seq = ++historySeq
+    history.loading = true
+    render()
+    try {
+      const result = await rpc('livewire:history', {
+        ...history.filter,
+        kind: history.filter.kind || undefined,
+        before: more ? history.result?.next : undefined,
+      })
+      if (seq !== historySeq) return
+      history.result =
+        more && history.result
+          ? { ...result, requests: [...history.result.requests, ...result.requests] }
+          : result
+      history.error = null
+    } catch (error) {
+      if (seq === historySeq) history.error = error.message
+    } finally {
+      if (seq === historySeq) history.loading = false
+      render()
+    }
+  }
+  let historyTimer
+  const loadHistorySoon = (delay = 250) => {
+    clearTimeout(historyTimer)
+    historyTimer = setTimeout(() => loadHistory(), delay)
+  }
+  // New requests show up while the tab is open (not while you page through older ones)
+  on('request', () => {
+    if (state.open && state.tab === 'history' && !state.history.picked) loadHistorySoon(600)
+  })
+
+  const statusClass = (status) => (status >= 500 ? 'error' : status >= 400 ? 'warning' : 'ok')
+  const dateTime = (iso) => {
+    const date = new Date(iso)
+    const today = new Date().toDateString() === date.toDateString()
+    return today ? time(date) : `${date.toLocaleDateString()} ${time(date)}`
+  }
+
+  function historyDetail(summary) {
+    const profile = profileOf(summary.id)
+    const head = [
+      h(
+        'div',
+        { class: 'detail-head' },
+        h('h2', { class: 'mono' }, `${summary.method} ${summary.url}`)
+      ),
+      h(
+        'div',
+        { class: 'metrics' },
+        metric('Status', String(summary.status ?? '—')),
+        metric('Time', summary.duration === null ? '—' : msText(summary.duration)),
+        metric('Queries', `${summary.queries} · ${msText(summary.queryTime)}`),
+        metric('When', dateTime(summary.startedAt))
+      ),
+    ]
+    if (!profile) return h('div', { class: 'detail' }, head, h('div', { class: 'dim' }, 'Loading…'))
+    if (profile.error)
+      return h('div', { class: 'detail' }, head, h('div', { class: 'dim' }, profile.error))
+    return h(
+      'div',
+      { class: 'detail' },
+      head,
+      profile.components.length
+        ? profile.components.map((component) => [
+            h('h4', {}, `${component.name} · ${component.kind} · ${msText(component.total)}`),
+            lifecycleView(component),
+          ])
+        : null,
+      h(
+        'h4',
+        {},
+        `Queries · ${summary.queries} · ${msText(summary.queryTime)}`,
+        summary.slow ? h('span', { class: 'warn' }, ` · ${summary.slow} slow`) : null,
+        summary.repeated ? h('span', { class: 'warn' }, ` · ${summary.repeated} N+1`) : null
+      ),
+      queriesView(profile)
+    )
+  }
+
+  function historyView() {
+    const history = state.history
+    const filter = history.filter
+    const toggle = (key, label) =>
+      h(
+        'label',
+        { class: 'check' },
+        h('input', {
+          type: 'checkbox',
+          checked: filter[key],
+          onchange: (event) => {
+            filter[key] = event.target.checked
+            history.picked = null
+            loadHistory()
+          },
+        }),
+        label
+      )
+    const result = history.result
+    const toolbar = h(
+      'div',
+      { class: 'toolbar' },
+      h('input', {
+        'class': 'field',
+        'data-key': 'history-filter',
+        'type': 'search',
+        'placeholder': 'URL, component or SQL',
+        'aria-label': 'Search the history',
+        'value': filter.q,
+        'oninput': (event) => {
+          filter.q = event.target.value
+          history.picked = null
+          loadHistorySoon()
+        },
+      }),
+      h(
+        'select',
+        {
+          'class': 'field narrow',
+          'aria-label': 'Kind of request',
+          'onchange': (event) => {
+            filter.kind = event.target.value
+            history.picked = null
+            loadHistory()
+          },
+        },
+        [
+          ['', 'All requests'],
+          ['page', 'Pages'],
+          ['update', 'Livewire updates'],
+          ['other', 'Other'],
+        ].map(([value, label]) => h('option', { value, selected: filter.kind === value }, label))
+      ),
+      toggle('errors', 'Errors'),
+      toggle('slow', 'Slow queries'),
+      toggle('repeated', 'N+1'),
+      h('div', { class: 'grow' }),
+      h(
+        'span',
+        { class: 'dim small' },
+        result && !result.off ? `${result.total} found · ${result.kept} of ${result.keep} kept` : ''
+      ),
+      h(
+        'button',
+        {
+          class: 'ghost',
+          disabled: !result || result.off || !result.kept,
+          onclick: async () => {
+            if (!confirm('Delete every request in the history?')) return
+            await rpc('livewire:history.clear').catch((error) => toast(error.message))
+            history.picked = null
+            loadHistory()
+          },
+        },
+        'Clear'
+      )
+    )
+    if (history.error)
+      return h('div', { class: 'issues' }, toolbar, h('div', { class: 'empty' }, history.error))
+    if (!result)
+      return h('div', { class: 'issues' }, toolbar, h('div', { class: 'empty' }, 'Loading…'))
+    if (result.off)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h(
+          'div',
+          { class: 'empty' },
+          h('strong', {}, 'The history is off'),
+          h(
+            'span',
+            {},
+            'Set devtools.history in config/livewire.ts to keep requests across restarts.'
+          )
+        )
+      )
+    if (!result.requests.length)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h(
+          'div',
+          { class: 'empty' },
+          result.kept
+            ? 'No request matches.'
+            : 'Requests that render Livewire components or run queries show up here, and stay when the server restarts.'
+        )
+      )
+    const current =
+      result.requests.find((entry) => entry.id === history.picked) || result.requests[0]
+    const list = h(
+      'div',
+      { class: 'list' },
+      result.requests.map((entry) =>
+        h(
+          'button',
+          {
+            class: `row${entry === current ? ' active' : ''}`,
+            onclick: () => {
+              history.picked = entry.id
+              render()
+            },
+          },
+          h('span', { class: `level ${statusClass(entry.status ?? 0)}` }),
+          h(
+            'span',
+            { class: 'row-text' },
+            h('span', { class: 'row-title mono' }, `${entry.method} ${entry.url}`),
+            h(
+              'span',
+              { class: 'row-where' },
+              `${dateTime(entry.startedAt)} · ${entry.status ?? '—'}`,
+              entry.slow ? h('span', { class: 'warn' }, ` · ${entry.slow} slow`) : null,
+              entry.repeated ? h('span', { class: 'warn' }, ` · N+1`) : null
+            )
+          ),
+          h(
+            'span',
+            { class: 'row-side' },
+            h(
+              'span',
+              { class: 'mono dim small' },
+              entry.duration === null ? '' : msText(entry.duration)
+            ),
+            h('span', { class: 'mono dim small' }, `${entry.queries} q`)
+          )
+        )
+      ),
+      result.next
+        ? h(
+            'button',
+            { class: 'ghost more', disabled: history.loading, onclick: () => loadHistory(true) },
+            history.loading ? 'Loading…' : 'Older requests'
+          )
+        : null
+    )
+    return h(
+      'div',
+      { class: 'issues' },
+      toolbar,
+      h('div', { class: 'split' }, list, historyDetail(current))
+    )
+  }
+
   function a11yView() {
     const a11y = state.a11y
     if (!a11y.info) return h('div', { class: 'empty' }, 'Loading…')
@@ -2520,6 +3270,8 @@
     if (tab.id === 'timeline') return timelineView()
     if (tab.id === 'components') return componentsView()
     if (tab.id === 'a11y') return a11yView()
+    if (tab.id === 'history') return historyView()
+    if (tab.id === 'recorder') return recorderView()
     if (tab.id === 'routes') return routesView()
     if (tab.id === 'commands') return commandsView()
     return issuesView()
@@ -2645,6 +3397,12 @@
     }
   })
   document.addEventListener('livewire:init', trackLivewire)
+  // A replay that opened its page first goes on once the components are there
+  if (sessionStorage.getItem(REPLAY_STORE)) {
+    const go = () => setTimeout(resumeReplay, 200)
+    if (window.Livewire?.all && document.readyState === 'complete') go()
+    else window.addEventListener('load', go, { once: true })
+  }
   document.addEventListener('livewire:navigated', () => {
     mount()
     setTimeout(() => {
@@ -2724,6 +3482,14 @@ header { height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 
 .level { flex-shrink: 0; margin-top: 1px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 5px; }
 .level.error { background: #7F1D1D; color: #FECACA; }
 .level.warning { background: #78350F; color: #FDE68A; }
+.level.ok { background: #14532D; color: #BBF7D0; }
+.rec { color: #F87171; font-weight: 700; font-size: 12.5px; }
+.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.steps.padded { padding: 14px 14px 14px 36px; overflow: auto; }
+.step-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+pre.code { margin: 0; padding: 10px 12px; background: #0F0D0C; border: 1px solid #292524; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 12px; white-space: pre; }
+.field.narrow { flex: 0 0 auto; width: auto; }
+.list .more { margin: 8px; align-self: flex-start; }
 
 .detail { flex: 1; min-width: 0; overflow: auto; padding: 14px 20px; display: flex; flex-direction: column; gap: 10px; }
 .detail.terminal { padding: 0; gap: 0; }

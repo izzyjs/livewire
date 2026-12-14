@@ -86,10 +86,34 @@ export interface DevtoolsCommand {
 
 export type RpcHandler = (input: any, ctx: HttpContext) => unknown
 
+/**
+ * Makes a server function an MCP tool too, for coding agents (`/__livewire/mcp`).
+ * The tool receives the same input object as the panel sends.
+ */
+export interface McpToolOptions {
+  /** Tool name, e.g. `izzy_outdated`. Defaults to the function name with `_` for `:` and `.`. */
+  name?: string
+  /** What the tool returns and when an agent should call it. */
+  description: string
+  /** JSON Schema of the input. Defaults to an object with no properties. */
+  inputSchema?: Record<string, unknown>
+  /** Whether the tool changes nothing (the default). */
+  readOnly?: boolean
+}
+
+/** What `tools/list` returns for a tool. */
+export interface McpToolInfo {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  annotations: { readOnlyHint: boolean }
+}
+
 type Listener = (event: string, data: unknown) => void
 
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const RPC = /^[a-z0-9][a-z0-9_.:-]{0,127}$/i
+const TOOL = /^[a-z0-9_-]{1,64}$/i
 
 /**
  * What other packages extend the browser panel with: tabs, server functions
@@ -109,6 +133,7 @@ const RPC = /^[a-z0-9][a-z0-9_.:-]{0,127}$/i
 export class DevtoolsPanel {
   #tabs = new Map<string, DevtoolsTab & { builtin: boolean }>()
   #rpc = new Map<string, RpcHandler>()
+  #tools = new Map<string, McpToolInfo & { rpc: string }>()
   #sections = new Map<string, OverviewSection>()
   #commands = new Map<string, DevtoolsCommand>()
   #listeners = new Set<Listener>()
@@ -155,10 +180,34 @@ export class DevtoolsPanel {
    * A server function the panel can call with `api.rpc(name, input)`.
    * Prefix names with your package, e.g. `izzy-ui:status`.
    */
-  rpc(name: string, handler: RpcHandler): this {
+  rpc(name: string, handler: RpcHandler, options: { mcp?: McpToolOptions } = {}): this {
     if (!RPC.test(name)) throw new Error(`Invalid devtools RPC name "${name}"`)
     this.#rpc.set(name, handler)
+    for (const [tool, entry] of this.#tools) if (entry.rpc === name) this.#tools.delete(tool)
+    if (options.mcp) {
+      const tool = options.mcp.name ?? name.replace(/[:.]/g, '_')
+      if (!TOOL.test(tool)) throw new Error(`Invalid MCP tool name "${tool}"`)
+      this.#tools.set(tool, {
+        rpc: name,
+        name: tool,
+        description: options.mcp.description,
+        inputSchema: options.mcp.inputSchema ?? { type: 'object', properties: {} },
+        annotations: { readOnlyHint: options.mcp.readOnly ?? true },
+      })
+    }
     return this
+  }
+
+  /** The MCP tools, as `tools/list` returns them. */
+  mcpTools(): McpToolInfo[] {
+    return [...this.#tools.values()]
+      .map(({ rpc, ...tool }) => tool)
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  /** @internal The tool with this name, and the function it calls. */
+  mcpTool(name: string) {
+    return this.#tools.get(name)
   }
 
   hasRpc(name: string) {

@@ -121,7 +121,7 @@ export class RequestProfiler {
   readonly options: ProfilerOptions
   #open = new WeakMap<HttpContext, RequestProfile>()
   #done: RequestProfile[] = []
-  #listeners = new Set<(summary: ProfileSummary) => void>()
+  #listeners = new Set<(summary: ProfileSummary, profile: RequestProfile) => void>()
   /** Queries seen outside any request (jobs, the REPL, boot). */
   orphanQueries = 0
 
@@ -200,7 +200,7 @@ export class RequestProfiler {
     this.#done.unshift(profile)
     this.#done.length = Math.min(this.#done.length, this.options.keep)
     const summary = this.summary(profile)
-    for (const listener of this.#listeners) listener(summary)
+    for (const listener of this.#listeners) listener(summary, profile)
     return profile
   }
 
@@ -232,7 +232,7 @@ export class RequestProfiler {
     this.#done = []
   }
 
-  onComplete(listener: (summary: ProfileSummary) => void) {
+  onComplete(listener: (summary: ProfileSummary, profile: RequestProfile) => void) {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }
