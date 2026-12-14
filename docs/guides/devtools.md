@@ -8,6 +8,7 @@ adonisjs-livewire checks for these problems while you work and on demand:
 - **In the browser**: a panel on your pages lists those problems as they happen, the updates each component made, and the components on the page.
 - **In Vite**: an optional plugin checks templates as you save them, and shows errors in Vite's error overlay.
 - **On demand or in CI**: `node ace livewire:doctor` renders every page and component of your app and reports what it finds, with an exit code.
+- **For coding agents**: the dev server is an MCP server, so an agent can read the issues, routes, components and requests, and run the doctor. See [MCP server](#mcp-server).
 
 All of them also write a JSON report, so coding agents can read the same findings without a browser.
 
@@ -56,6 +57,8 @@ In development, `@livewireScripts` also loads a small panel. It shows as a butto
 
   The timeline is kept for the browser tab, so it survives a page reload.
 
+- **History** keeps the requests the dev server answered, with their lifecycle and queries, and keeps them when the server restarts. Search by URL, component or SQL, and show only errors, requests with a slow query or a likely N+1. See [History](#history).
+- **Recorder** records what you do on a page, replays it after a change and exports it as a test. See [Recorder](#recorder).
 - **Components** lists the Livewire components on the page; hover one to highlight it. Click one to see its data and to open its class or template in your editor.
 
   The data can be edited: change a field and press <kbd>Enter</kbd> (<kbd>Esc</kbd> undoes it). The panel sends it with `$wire.set()`, so it goes through the server like any other update, with the same validation and hooks. Strings, numbers and booleans keep their type; arrays and objects are edited as JSON. Properties marked `@locked`, and values Livewire sends in a special form (dates, models, collections…), are shown but cannot be edited. Computed properties are listed, but they are not data: change what they are computed from.
@@ -92,9 +95,22 @@ When no connection has it, the panel says so instead of showing an empty list. Q
 
 The values bound to a query are hidden by default, since they can hold personal data: you see how many there were. Set `devtools.queries.bindings` to `true` to show them. A query is slow from `devtools.queries.slow` milliseconds (100 by default), and the same query run `devtools.queries.repeated` times or more in one request (5 by default) is flagged as a likely N+1. The last 100 requests are kept in memory.
 
+### History
+
+Each request that rendered a Livewire component or ran a query is appended to `tmp/livewire-devtools/history.jsonl`, and read back when the dev server starts: the History tab shows requests from before the last restart. The newest 1,000 are kept (`devtools.history.keep`), with up to 200 queries each. Values bound to queries follow `devtools.queries.bindings`, so they are not written unless you turn that on. Set `devtools.history` to `false` to keep requests in memory only. Scripts, styles and images are left out.
+
+### Recorder
+
+Click **Record**, use the page, then **Stop and save**. Each Livewire update becomes a step: the properties it set, the methods it called, and the component's data before and after.
+
+- **Replay** opens the page the recording started on, plays each step through `$wire` (setting the same properties and calling the same methods) and compares the component's data with what was recorded. Steps that come out different are listed with the values that changed. Replaying is real: what the actions save, send or delete happens again, and the panel asks first. File uploads are not played again.
+- **Export as test** writes a Japa test that plays the same steps with [`Livewire.test()`](./testing.md) and ends with an `assertSet` for each property the recording changed. It starts from what `mount()` gives and from an empty database, so add the records the steps use, the mount props, and `actingAs(user)` when the page needs a signed-in user.
+
+Recordings are saved in `tmp/livewire-devtools/recordings/`, one JSON file each.
+
 ### Cost
 
-With the devtools off (production, tests, or `enabled: false`), none of this runs: no lifecycle timing, no query listener, no `data-dev-src`. In development, the checks, the timing and the panel add some time to each request; measured on a real app, about 10 to 20 ms per Livewire update.
+With the devtools off (production, tests, or `enabled: false`), none of this runs: no lifecycle timing, no query listener, no `data-dev-src`, no history, no MCP endpoint. In development, the checks, the timing and the panel add some time to each request; measured on a real app, about 10 to 20 ms per Livewire update.
 
 ### Commands
 
@@ -105,6 +121,40 @@ They never go through a shell, and only take what was registered: fixed flags, a
 Commands are off in production. In development, the server accepts them from this machine only. To use the panel from another device, for example a phone on the same network, the dev server prints a token the first time it refuses a request; the panel asks for it once and keeps it for the browser tab.
 
 To turn commands off, set `devtools.commands` to `false`.
+
+## MCP server
+
+While the devtools are on, the dev server answers [MCP](https://modelcontextprotocol.io) at `/__livewire/mcp`, so a coding agent can see what the panel shows. To connect one, run:
+
+```sh
+node ace livewire:mcp          # prints the .mcp.json entry and the Claude Code command
+node ace livewire:mcp --write  # adds it to .mcp.json
+```
+
+```json
+{
+  "mcpServers": {
+    "adonisjs-livewire": { "type": "http", "url": "http://localhost:3333/__livewire/mcp" }
+  }
+}
+```
+
+| Tool                  | What it returns                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `get_issues`          | The problems the dev server found, errors first, with why, how to fix and the template line. Filters by level, rule, file and URL. |
+| `run_doctor`          | Runs `livewire:doctor` (optionally on some URLs only) and returns its report.                                                      |
+| `get_template_source` | Numbered lines of a file of the app around a line, e.g. the line of an issue.                                                      |
+| `get_routes`          | The routes, as the Routes tab lists them.                                                                                          |
+| `get_components`      | Each Livewire component: file, public properties and types, methods and their arguments, events, locked and computed properties.   |
+| `get_requests`        | The last requests, with time, queries, slow queries and likely N+1.                                                                |
+| `get_request`         | One request: lifecycle of each component and every query.                                                                          |
+| `search_history`      | Searches the [history](#history), across restarts.                                                                                 |
+| `list_recordings`     | The [recordings](#recorder) saved from the panel.                                                                                  |
+| `get_recording_test`  | A recording as a Japa test.                                                                                                        |
+
+Other packages add tools: a server function registered with an `mcp` description is a tool too (see [Extending the panel](#extending-the-panel)). `@izzyjs/ui` adds `izzy_ui_components`.
+
+It answers this machine only, and checks the `Host` and `Origin` headers, so a web page cannot reach it through DNS rebinding. From another machine, send the devtools token as `Authorization: Bearer <token>`: the dev server prints it the first time it refuses such a request. `get_template_source` does not read `.env`, `node_modules`, `.git` or files outside the app. The endpoint runs before the router's middleware, so it needs no CSRF token. It never exists in production; set `devtools.mcp` to `false` to turn it off in development.
 
 ## Extending the panel
 
@@ -123,6 +173,15 @@ export default class MyProvider {
 
     // A server function the tab calls with api.rpc('my-package:status', input)
     panel.rpc('my-package:status', async (input) => ({ ok: true }))
+
+    // The same function as a tool for coding agents (MCP)
+    panel.rpc('my-package:outdated', async () => ({ outdated: [] }), {
+      mcp: {
+        name: 'my_package_outdated',
+        description: 'What is out of date in my-package, and how to update it.',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    })
 
     // A tab: an ES module that exports mount(el, api)
     panel.registerTab({
@@ -351,6 +410,10 @@ export default defineConfig({
     // Lucid queries in the panel: slow from 100 ms, N+1 from 5 runs of the same
     // query in one request, bound values hidden
     queries: { slow: 100, repeated: 5, bindings: false },
+    // Requests kept across restarts (History tab); false keeps them in memory only
+    history: { file: 'tmp/livewire-devtools/history.jsonl', keep: 1000 },
+    // MCP server for coding agents at /__livewire/mcp
+    mcp: true,
   },
 })
 ```
