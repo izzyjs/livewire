@@ -1,5 +1,34 @@
 # adonisjs-livewire
 
+## 2.2.0
+
+### Minor Changes
+
+- [#10](https://github.com/izzyjs/livewire/pull/10) [`701cefd`](https://github.com/izzyjs/livewire/commit/701cefd8ba0f83ed2fda6669447de5dd687b434f) Thanks [@lncitador](https://github.com/lncitador)! - Devtools: the browser panel loads its tabs from the server, so other packages can add their own.
+
+  - `DevtoolsPanel` (from `adonisjs-livewire/devtools`, bound as `livewire.devtools.panel`) has `registerTab`, `rpc`, `addOverviewSection` and `registerCommand`. Server functions answer at `POST /__livewire/devtools/rpc/:name`, from the same machine or with the token the dev server prints.
+  - An Overview tab shows versions, app counts, the last `livewire:doctor` run, this request's route, and cards from other packages.
+  - The Timeline tab replaces Updates. It shows a data diff, payload sizes and Server-Timing for each component, and keeps them for the browser tab.
+  - A Routes tab lists each route's handler and middleware, and whether `livewire:doctor` visits it.
+  - A Commands tab runs registered Ace commands without a shell and streams their output. It asks first before a command that changes files, and is off in production or with `devtools.commands = false`.
+
+- [#8](https://github.com/izzyjs/livewire/pull/8) [`708bc03`](https://github.com/izzyjs/livewire/commit/708bc03a4b4a7c9c22be2a2b5867258d282938bf) Thanks [@lncitador](https://github.com/lncitador)! - Devtools: see what the server did for each request, and change the page from the panel.
+
+  - The Timeline and Overview show the time each component spent in each phase (hydrate, update, call, render, dehydrate) and the Lucid queries of the request, with slow queries and likely N+1 flagged. Bound values are hidden unless `devtools.queries.bindings` is on.
+  - An inspector (Ctrl/Cmd+Shift+X) shows the Edge templates and Livewire components under the pointer and opens them in your editor. The dev server marks each component template with `data-dev-src`.
+  - Component data can be edited from the Components tab, through `$wire.set()`. Locked properties and synthesized values are read-only.
+  - The new `livewire/recreated-element` rule reports elements an update replaced while they were open, focused or held a typed value.
+  - An Accessibility tab runs axe-core (from your `node_modules`) on the page.
+  - `livewire/unstable-id` no longer fires when a filter shows other `wire:key` rows.
+
+  None of it runs while the devtools are off.
+
+- [#8](https://github.com/izzyjs/livewire/pull/8) [`c95a9dd`](https://github.com/izzyjs/livewire/commit/c95a9dde1b725157584868acd02576f17640bbc0) Thanks [@lncitador](https://github.com/lncitador)! - Devtools for coding agents, and requests and recordings that last.
+
+  - The dev server is an MCP server at `/__livewire/mcp`: `get_issues`, `run_doctor`, `get_template_source`, `get_routes`, `get_components`, `get_requests`, `get_request`, `search_history`, `list_recordings` and `get_recording_test`. `node ace livewire:mcp` shows how to connect an agent (`--write` adds it to `.mcp.json`). A server function registered with `panel.rpc(name, handler, { mcp })` becomes a tool too. Local only unless the client sends the devtools token; never in production; `devtools.mcp: false` turns it off.
+  - A History tab keeps the requests the dev server answered, with their lifecycle and queries, across restarts (`devtools.history`), searchable by URL, component or SQL.
+  - A Recorder tab records what you do on a page, replays it and compares the data with what was recorded, and exports it as a Japa test using `Livewire.test()`.
+
 ## 2.1.0
 
 ### Minor Changes
