@@ -2484,7 +2484,7 @@
           h('div', { class: 'grow' }),
           h(
             'button',
-            { disabled: !recorder.steps.length, onclick: saveRecording },
+            { class: 'ghost active', disabled: !recorder.steps.length, onclick: saveRecording },
             'Stop and save'
           ),
           h('button', { class: 'ghost', onclick: () => stopRecording(true) }, 'Discard')
@@ -3573,6 +3573,9 @@ td.method { color: #86EFAC; white-space: nowrap; }
 .field-actions { display: flex; gap: 10px; align-items: center; }
 .highlight.inspecting { transition: none; }
 .ghost.active { background: #E8430E; color: #FFF; }
+.ghost[disabled] { opacity: .5; cursor: not-allowed; }
+.ghost[disabled]:hover { background: transparent; }
+.ghost.active[disabled]:hover { background: #E8430E; }
 .a11y-node { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid #262220; word-break: break-word; }
 .page-profile { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 
