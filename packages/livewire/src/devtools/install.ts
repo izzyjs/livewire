@@ -4,9 +4,13 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { randomBytes } from 'node:crypto'
 import edge from 'edge.js'
 import { defaultConfig, type Config } from '../define_config.js'
 import { LivewireDevtools, describeAction } from './devtools.js'
+import { DevtoolsPanel } from './panel.js'
+import { CommandRunner } from './commands.js'
+import { registerCore } from './core.js'
 
 export function devtoolsConfig(config: Partial<Config>): Config['devtools'] {
   return {
@@ -104,10 +108,36 @@ export function panelPayload(devtools: LivewireDevtools, editor: string | false)
   }
 }
 
-/** Routes of the browser panel: its script, the issues, and a stream of changes. */
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost'])
+
+/**
+ * Whether a request may call the panel's server functions: from this
+ * machine, or with the token the dev server printed.
+ */
+export function createAccessCheck(
+  token: string,
+  write: (text: string) => unknown = (text) => process.stderr.write(text)
+) {
+  let warned = false
+  return (ctx: HttpContext) => {
+    const ip = ctx.request.ip()
+    if (LOOPBACK.has(ip)) return true
+    if (ctx.request.header('x-livewire-devtools-token') === token) return true
+    if (!warned) {
+      warned = true
+      write(
+        `\n  Livewire devtools: ${ip} is not this machine. To use the panel from there, enter this token when it asks: ${token}\n`
+      )
+    }
+    return false
+  }
+}
+
+/** Routes of the browser panel: its script, tabs, server functions and a stream of changes. */
 async function registerPanelRoutes(
   app: ApplicationService,
   devtools: LivewireDevtools,
+  panel: DevtoolsPanel,
   settings: Config['devtools']
 ) {
   const router = await app.container.make('router')
@@ -115,6 +145,7 @@ async function registerPanelRoutes(
     fileURLToPath(new URL('../../assets/livewire-devtools.js', import.meta.url)),
     'utf-8'
   )
+  const allowed = createAccessCheck(randomBytes(9).toString('base64url'))
 
   router.get('/__livewire/devtools.js', async ({ response }) => {
     response.type('text/javascript')
@@ -130,6 +161,40 @@ async function registerPanelRoutes(
     return panelPayload(devtools, settings.editor)
   })
 
+  router.get('/__livewire/devtools/tabs', async () => ({ tabs: panel.tabs() }))
+
+  // The module of a tab another package registered, read on each request so edits show up
+  router.get('/__livewire/devtools/tabs/:id', async ({ params, response }) => {
+    const source = panel.tabScript(String(params.id).replace(/\.js$/, ''))
+    if (!source) return response.notFound({ error: 'No such tab' })
+    const file =
+      source instanceof URL || String(source).startsWith('file:')
+        ? fileURLToPath(source)
+        : String(source)
+    response.type('text/javascript')
+    response.header('Cache-Control', 'no-cache')
+    return readFileSync(file, 'utf-8')
+  })
+
+  router.post('/__livewire/devtools/rpc/:name', async (ctx) => {
+    if (!allowed(ctx))
+      return ctx.response.forbidden({
+        error: 'token',
+        message: 'This request needs the devtools token',
+      })
+    const name = String(ctx.params.name)
+    if (!panel.hasRpc(name))
+      return ctx.response.notFound({ error: 'unknown', message: `Unknown function ${name}` })
+    try {
+      return { result: (await panel.call(name, ctx.request.input('input'), ctx)) ?? null }
+    } catch (error: any) {
+      return ctx.response.unprocessableEntity({
+        error: 'failed',
+        message: error?.message ?? String(error),
+      })
+    }
+  })
+
   router.get('/__livewire/devtools/events', async ({ request, response }) => {
     const stream = new PassThrough()
     const send = () =>
@@ -137,10 +202,14 @@ async function registerPanelRoutes(
         `event: issues\ndata: ${JSON.stringify(panelPayload(devtools, settings.editor))}\n\n`
       )
     const off = devtools.onChange(send)
+    const unsubscribe = panel.subscribe((event, data) => {
+      stream.write(`event: broadcast\ndata: ${JSON.stringify({ event, data: data ?? null })}\n\n`)
+    })
     const ping = setInterval(() => stream.write(': ping\n\n'), 15_000)
     ping.unref?.()
     request.request.on('close', () => {
       off()
+      unsubscribe()
       clearInterval(ping)
       stream.end()
     })
@@ -167,7 +236,18 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
   ;(globalThis as any).__adonisLivewireDevtools = devtools
 
   if (settings.panel) {
-    await registerPanelRoutes(app, devtools, settings)
+    const panel = new DevtoolsPanel()
+    const appRoot = fileURLToPath(app.appRoot)
+    const runner = new CommandRunner(appRoot, panel, settings.commands && !app.inProduction)
+    registerCore(panel, devtools, runner, {
+      appRoot,
+      classNamespace: config.class_namespace ?? defaultConfig.class_namespace,
+      doctor: settings.doctor,
+      doctorReport: 'tmp/livewire-doctor.json',
+      router: await app.container.make('router'),
+    })
+    app.container.singleton('livewire.devtools.panel' as any, () => panel)
+    await registerPanelRoutes(app, devtools, panel, settings)
     edge.global('livewireDevtools', true)
   }
 

@@ -278,18 +278,20 @@ export class LivewireDevtools {
     return this.checkTemplates()
   }
 
-  toJSON() {
+  toJSON<Extra extends Record<string, unknown>>(extra?: Extra) {
     return {
       generatedAt: new Date().toISOString(),
       summary: this.summary(),
       issues: this.issues,
+      ...(extra ?? ({} as Extra)),
     }
   }
 
-  writeReport(file = this.options.reportFile) {
+  /** Writes the JSON report, with `extra` keys (the doctor adds the pages it visited). */
+  writeReport(file = this.options.reportFile, extra?: Record<string, unknown>) {
     if (!file) return
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(this.toJSON(), null, 2) + '\n')
+    writeFileSync(file, JSON.stringify(this.toJSON(extra), null, 2) + '\n')
   }
 
   #scheduleWrite() {

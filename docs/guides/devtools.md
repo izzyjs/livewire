@@ -41,11 +41,117 @@ Everything found so far is kept in `tmp/livewire-devtools.json`. When a problem 
 
 In development, `@livewireScripts` also loads a small panel. It shows as a button in the bottom right corner, with the number of errors and warnings; click it, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>, to open it.
 
+- **Overview** shows the versions of AdonisJS, adonisjs-livewire, Edge, Lucid, Vite and Node, how many components and routes the app has, the result of the last `livewire:doctor` run (with a button to run it again), and which route and controller rendered this page. Other packages add their own cards here.
 - **Issues** lists what the server found, live: every page you open and every update you make is checked. Show the problems of this page or of the whole app. For each one you get why it matters and how to fix it, with buttons to open the template in your editor, highlight the element on the page, and copy the issue as text to paste into a coding agent.
-- **Updates** lists the Livewire updates this page sent: component, action, time, and what the browser did with the response. `morphed` is the normal case. `12 elements replaced` means Livewire threw elements away and created them again because their id or `wire:key` changed. Anything the browser did to those elements is lost, such as an open dropdown, a typed value or a drawn picker. Click it to see one of them.
+- **Timeline** lists the Livewire requests this page sent, one entry per component update: component, action, time, and what the browser did with the response. Click one to see:
+
+  - **Data changes**: each property of the component before and after the update.
+  - **Timing**: the round trip, the time the server spent on each component (from the `Server-Timing` header the dev server adds), and the size of the request, the response and the HTML.
+  - **Replaced elements**: `morphed` is the normal case. `12 elements replaced` means Livewire threw elements away and created them again because their id or `wire:key` changed. Anything the browser did to those elements is lost, such as an open dropdown, a typed value or a drawn picker.
+
+  The timeline is kept for the browser tab, so it survives a page reload.
+
 - **Components** lists the Livewire components on the page with their current data; hover one to highlight it.
+- **Routes** lists the routes of the app: methods, pattern, name, handler (click it to open the controller), middleware, and whether `livewire:doctor` visits it, or why not. The route that rendered this page is highlighted. Livewire's own routes are hidden unless you ask for them.
+- **Commands** runs Ace commands from the panel and streams their output, such as `livewire:doctor`. Commands that change files ask before running. See [Commands](#commands).
 
 The panel lives in a shadow root, so your CSS does not change it, and it moves into a modal `<dialog>` while one is open so you can still use it. It only exists when the devtools are on: in production `@livewireScripts` does not load it.
+
+### Commands
+
+The **Commands** tab runs the commands packages registered for it, as `node ace <command>` in the folder of the dev server, and streams the output into the panel. One command runs at a time; the last five runs are kept.
+
+They never go through a shell, and only take what was registered: fixed flags, and arguments that must match a pattern (by default letters, digits and `. _ / : -`, never starting with `-`). The panel asks before running a command that changes files.
+
+Commands are off in production. In development, the server accepts them from this machine only. To use the panel from another device, for example a phone on the same network, the dev server prints a token the first time it refuses a request; the panel asks for it once and keeps it for the browser tab.
+
+To turn commands off, set `devtools.commands` to `false`.
+
+## Extending the panel
+
+Other packages, and your app, can add tabs, Overview cards, commands and server functions to the panel. Get the panel from the container in a provider's `ready()` hook; it is only there when the devtools are on, so check first:
+
+```ts
+// providers/my_provider.ts
+import { devtoolsPanel } from 'adonisjs-livewire/devtools'
+
+export default class MyProvider {
+  constructor(protected app: ApplicationService) {}
+
+  async ready() {
+    const panel = await devtoolsPanel(this.app)
+    if (!panel) return
+
+    // A server function the tab calls with api.rpc('my-package:status', input)
+    panel.rpc('my-package:status', async (input) => ({ ok: true }))
+
+    // A tab: an ES module that exports mount(el, api)
+    panel.registerTab({
+      id: 'my-package',
+      title: 'My package',
+      source: 'my-package',
+      script: new URL('../devtools/tab.js', import.meta.url),
+    })
+
+    // A card on the Overview tab
+    panel.addOverviewSection({
+      id: 'my-package',
+      title: 'My package',
+      source: 'my-package',
+      load: async () => ({
+        items: [{ level: 'ok', text: 'Everything is fine' }],
+        actions: [{ label: 'Open', tab: 'my-package' }],
+      }),
+    })
+
+    // A command for the Commands tab
+    panel.registerCommand({
+      name: 'my:sync',
+      description: 'Syncs things',
+      source: 'my-package',
+      args: [{ name: 'target', placeholder: 'users', required: true }],
+      variants: [
+        { label: 'Preview', flags: ['--dry-run'] },
+        { label: 'Apply', flags: [], writes: true },
+      ],
+    })
+  }
+}
+```
+
+A package that does not depend on adonisjs-livewire can check `app.container.hasBinding('livewire.devtools.panel')` and make that binding instead of importing `devtoolsPanel`.
+
+The tab module runs in the browser, inside the panel's shadow root. It is loaded the first time the tab opens, and `mount` runs once:
+
+```js
+// devtools/tab.js
+export function mount(el, api) {
+  el.append(api.h('div', { class: 'empty' }, 'Loading…'))
+  api.rpc('my-package:status').then((status) => {
+    el.replaceChildren(api.h('pre', {}, JSON.stringify(status, null, 2)))
+  })
+  // Optional: return a function to clean up
+}
+```
+
+`api` gives the tab:
+
+| Member                                              |                                                                              |
+| --------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `h(tag, props, ...children)`                        | Creates an element. `onclick` and other `on*` props add listeners            |
+| `rpc(name, input?)`                                 | Calls a server function; rejects with its error message                      |
+| `on(event, fn)`                                     | Listens to events from the server, such as `command:exit`; returns `off()`   |
+| `runCommand(name, args?, variant?)`                 | Runs a registered command (asks first when it changes files)                 |
+| `openTab(id)`                                       | Switches to another tab                                                      |
+| `setBadge(value)`                                   | Shows a number next to the tab title; `null` hides it                        |
+| `css(text)`                                         | Adds styles to the tab                                                       |
+| `editorUrl(file, line)`, `openInEditor(file, line)` | Links to the configured editor                                               |
+| `highlight(el)`, `components()`                     | Highlights an element of the page; lists the Livewire components on the page |
+| `copy(text)`, `toast(text)`                         | Copies text and confirms it; shows a short message                           |
+
+With variants, the panel shows one button per variant, and the first one runs when none is picked, for example from an Overview card. List the one that changes nothing first.
+
+Server functions are reached at `POST /__livewire/devtools/rpc/<name>`, with the same rules as commands: development only, from this machine or with the token, and with the CSRF token of the page.
 
 ## In Vite
 
@@ -200,6 +306,8 @@ export default defineConfig({
     // Editor of "Open in editor": vscode, cursor, windsurf, zed, phpstorm, webstorm,
     // sublime, or a URL such as 'idea://open?file={file}&line={line}'; false hides it
     editor: 'vscode',
+    // Run commands from the panel (never in production)
+    commands: true,
   },
 })
 ```

@@ -116,6 +116,11 @@ export const defaultConfig = {
      * `'idea://open?file={file}&line={line}'`. `false` shows no link.
      */
     editor: 'vscode' as string | false,
+    /**
+     * Lets the panel run the commands packages register (livewire:doctor,
+     * ui:add…) as `node ace` in a child process. Never in production.
+     */
+    commands: true,
     doctor: {
       /**
        * Logs in before visiting pages behind authentication: the doctor
