@@ -164,6 +164,16 @@ export class ComponentRegistry {
     return component
   }
 
+  /** The class file of a component, or its single-file `.edge` view; null when there is none. */
+  sourceFile(name: string): string | null {
+    const key = normalizeRuntimeComponentName(name)
+    for (const url of [...this.#classFilePaths(key), ...this.#viewPaths(key)]) {
+      const path = fileURLToPath(url)
+      if (existsSync(path)) return path
+    }
+    return null
+  }
+
   /**
    * Clear all registered/cached components. Used by Livewire.flushState().
    */

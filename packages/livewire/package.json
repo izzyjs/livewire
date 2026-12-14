@@ -29,7 +29,8 @@
     "./decorators": "./build/src/decorators/index.js",
     "./global": "./build/src/types/js_globals.js",
     "./types": "./build/src/types.js",
-    "./vite": "./build/src/vite/plugin.js"
+    "./vite": "./build/src/vite/plugin.js",
+    "./devtools": "./build/src/devtools/main.js"
   },
   "scripts": {
     "test": "cross-env NODE_DEBUG=adonisjs:livewire c8 npm run quick:test",

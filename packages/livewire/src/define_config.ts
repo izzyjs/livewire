@@ -116,6 +116,38 @@ export const defaultConfig = {
      * `'idea://open?file={file}&line={line}'`. `false` shows no link.
      */
     editor: 'vscode' as string | false,
+    /**
+     * Lets the panel run the commands packages register (livewire:doctor,
+     * ui:add…) as `node ace` in a child process. Never in production.
+     */
+    commands: true,
+    /**
+     * MCP server for coding agents at `/__livewire/mcp`: the issues, routes,
+     * components, requests and `livewire:doctor`, as tools. From this machine
+     * only, unless the client sends the devtools token. Never in production.
+     */
+    mcp: true,
+    /**
+     * Requests kept across restarts of the dev server, for the History tab and
+     * the `search_history` MCP tool: one JSON line per request in `file`
+     * (relative to the app root), the newest `keep` of them. `false` keeps
+     * requests in memory only.
+     */
+    history: { file: 'tmp/livewire-devtools/history.jsonl', keep: 1000 } as
+      | { file: string; keep: number }
+      | false,
+    /**
+     * Lucid queries in the Timeline. They are reported when the connection has
+     * `debug: true` and the app uses AsyncLocalStorage (`useAsyncLocalStorage`
+     * in config/app.ts). `slow` flags queries slower than this many ms,
+     * `repeated` flags a query run this many times in one request (N+1), and
+     * `bindings` keeps the values bound to each query (they can hold personal data).
+     */
+    queries: { slow: 100, repeated: 5, bindings: false } as {
+      slow: number
+      repeated: number
+      bindings: boolean
+    },
     doctor: {
       /**
        * Logs in before visiting pages behind authentication: the doctor

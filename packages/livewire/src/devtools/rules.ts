@@ -1,4 +1,4 @@
-import { decodeEntities, outerHtml, tokenize, type StartTag, type Token } from './html.js'
+import { decodeEntities, outerHtml, tokenize, VOID, type StartTag, type Token } from './html.js'
 
 export type IssueLevel = 'error' | 'warning'
 
@@ -119,8 +119,20 @@ export function checkHtml(html: string): Issue[] {
 function signatures(tokens: Token[]): Map<string, { id: string; tag: StartTag }> {
   const result = new Map<string, { id: string; tag: StartTag }>()
   const seen = new Map<string, number>()
+  // Open elements and their wire:key: an element inside a keyed row only pairs with the
+  // same element of the same row, never with the one at its position in another list
+  const open: Array<{ name: string; key?: string }> = []
   for (const token of tokens) {
-    if (token.type !== 'start' || !token.attrs.id) continue
+    if (token.type === 'end') {
+      const at = open.map((item) => item.name).lastIndexOf(token.name)
+      if (at !== -1) open.length = at
+      continue
+    }
+    if (token.type !== 'start') continue
+    const scope = open.findLast((item) => item.key !== undefined)?.key ?? ''
+    if (!token.selfClosing && !VOID.has(token.name))
+      open.push({ name: token.name, key: token.attrs['wire:key'] })
+    if (!token.attrs.id) continue
     const { attrs } = token
     const model = Object.keys(attrs).find((name) => name.startsWith('wire:model'))
     const named =
@@ -131,7 +143,7 @@ function signatures(tokens: Token[]): Map<string, { id: string; tag: StartTag }>
       attrs['data-izzy'] ??
       attrs.role ??
       ''
-    const base = `${token.name}|${named}`
+    const base = `${scope}|${token.name}|${named}`
     const n = (seen.get(base) ?? 0) + 1
     seen.set(base, n)
     result.set(`${base}|${n}`, { id: attrs.id, tag: token })

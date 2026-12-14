@@ -8,6 +8,7 @@ import { createDevtools, devtoolsConfig } from '../src/devtools/install.js'
 import { formatIssue } from '../src/devtools/devtools.js'
 import { extractComponents, type Issue } from '../src/devtools/rules.js'
 import { tokenize } from '../src/devtools/html.js'
+import { doctorUrls } from '../src/devtools/routes.js'
 
 /**
  * A tiny browser: keeps cookies and follows redirects by hand, so a login
@@ -72,20 +73,6 @@ function csrfFromPage(html: string): string | undefined {
   return csrfFromForm(html)
 }
 
-function matches(url: string, pattern: string) {
-  if (!pattern.includes('*'))
-    return url === pattern || url.startsWith(pattern.endsWith('/') ? pattern : pattern + '/')
-  const regex = new RegExp(
-    '^' +
-      pattern
-        .split('*')
-        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-        .join('.*') +
-      '$'
-  )
-  return regex.test(url)
-}
-
 export default class LivewireDoctor extends BaseCommand {
   static commandName = 'livewire:doctor'
   static description =
@@ -136,6 +123,7 @@ export default class LivewireDoctor extends BaseCommand {
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
     const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
     const client = new Client(base)
+    const pages: Array<{ url: string; result: string; errors: number; warnings: number }> = []
 
     try {
       if (signIn) await this.#signIn(client, signIn)
@@ -147,6 +135,16 @@ export default class LivewireDoctor extends BaseCommand {
       for (const url of urls) {
         const found = await this.#visit(client, url, devtools)
         const label = url.padEnd(width)
+        pages.push(
+          found === null
+            ? { url, result: 'redirected', errors: 0, warnings: 0 }
+            : {
+                url,
+                result: found.length ? 'issues' : 'ok',
+                errors: found.filter((issue) => issue.level === 'error').length,
+                warnings: found.filter((issue) => issue.level !== 'error').length,
+              }
+        )
         if (found === null)
           this.#say(`  ${this.colors.dim('–')} ${label}${this.colors.dim('skipped (redirected)')}`)
         else if (!found.length) this.#say(`  ${this.colors.green('✓')} ${label}`)
@@ -174,11 +172,11 @@ export default class LivewireDoctor extends BaseCommand {
       await new Promise((resolve) => http.close(resolve))
     }
 
-    devtools.writeReport()
+    devtools.writeReport(undefined, { pages })
     const { errors, warnings } = devtools.summary()
 
     if (this.json) {
-      process.stdout.write(JSON.stringify(devtools.toJSON(), null, 2) + '\n')
+      process.stdout.write(JSON.stringify(devtools.toJSON({ pages }), null, 2) + '\n')
     } else {
       for (const issue of devtools.issues) this.logger.log('\n' + formatIssue(issue))
       const total = errors + warnings
@@ -254,14 +252,7 @@ export default class LivewireDoctor extends BaseCommand {
       pattern: string
       methods: string[]
     }>
-    const urls = routes
-      .filter((route) => route.methods.includes('GET'))
-      .map((route) => route.pattern)
-      .filter((pattern) => !/[:*]/.test(pattern))
-      .filter((pattern) => !pattern.startsWith('/livewire') && !pattern.startsWith('/__'))
-      .filter((pattern) => !/\.[a-z0-9]+$/i.test(pattern))
-    const all = [...new Set([...urls, ...doctor.visit])]
-    return all.filter((url) => !doctor.skip.some((pattern) => matches(url, pattern)))
+    return doctorUrls(routes, doctor)
   }
 
   /** Returns the problems found on a page, or null when it redirected elsewhere. */

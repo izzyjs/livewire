@@ -147,6 +147,12 @@ export default class LivewireProvider {
      */
     const { installDevtools } = await import('../src/devtools/install.js')
     await installDevtools(this.app, config)
+    const devtoolsOn = this.app.container.hasBinding('livewire.devtools' as any)
+    const profiler = devtoolsOn
+      ? ((await this.app.container.make('livewire.devtools.profiler' as any)) as {
+          for(ctx: unknown): { id: string }
+        })
+      : null
 
     debug('Livewire provider booted successfully')
 
@@ -257,8 +263,12 @@ export default class LivewireProvider {
         assets: [],
       }
       let isRedirect = false
+      // Server time per component, for the devtools Timeline (development only)
+      const timings: string[] | null = devtoolsOn ? [] : null
+      const started = performance.now()
 
       for (const component of components) {
+        const componentStarted = performance.now()
         let snapshot: any
         try {
           snapshot = JSON.parse(component.snapshot)
@@ -296,6 +306,15 @@ export default class LivewireProvider {
           snapshot: JSON.stringify(newSnapshot),
           effects,
         })
+        timings?.push(
+          `c${timings.length};desc=${JSON.stringify(String(snapshot?.memo?.name ?? 'component'))};dur=${(performance.now() - componentStarted).toFixed(1)}`
+        )
+      }
+
+      if (timings && !ctx.response.response.headersSent) {
+        timings.push(`livewire;dur=${(performance.now() - started).toFixed(1)}`)
+        ctx.response.header('Server-Timing', timings.join(', '))
+        if (profiler) ctx.response.header('X-Livewire-Devtools-Request', profiler.for(ctx).id)
       }
 
       // @ts-ignore

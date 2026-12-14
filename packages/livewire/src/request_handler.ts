@@ -24,6 +24,7 @@ import { insertAttributesIntoHtmlRoot } from './utils/html.js'
 import { errors } from '@adonisjs/core/http'
 import Layout from './features/support_page_components/layout.js'
 import { Island } from './features/support_islands/island.js'
+import { lifecycle, PhaseClock } from './devtools/lifecycle.js'
 
 /**
  * Owns the request-lifecycle cluster — trigger/mount/fromSnapshot/new/
@@ -560,6 +561,7 @@ export class RequestHandler {
       return hijack.html
     }
 
+    const clock = lifecycle.record ? new PhaseClock() : null
     let component = await this.new(ctx, name)
     component.withSlots(slots, parent)
 
@@ -631,12 +633,15 @@ export class RequestHandler {
         }
       }
 
+      clock?.lap('mount')
+
       // pickup newely added props, like ts declared props
       this.setOrUpdateComponentView(component, ctx)
       ;(await this.trigger('render', component, component.view, [])) as any
 
       let content = (await this.render(component, '<div></div>')) || '<div></div>'
       let html = await component.view.renderRaw(content)
+      clock?.lap('render')
 
       // Let dehydrate hooks (e.g. SupportStyles) see/modify the rendered
       // HTML on the initial full-page mount too, not just AJAX updates —
@@ -655,6 +660,7 @@ export class RequestHandler {
       delete context.effects['html']
 
       let snapshot = await this.snapshotManager.snapshot(component, context)
+      clock?.lap('dehydrate')
 
       for (const key of Object.keys(params)) {
         if (key.startsWith('@')) {
@@ -709,6 +715,17 @@ export class RequestHandler {
         html = await layout.wrap(component.view, html)
       }
 
+      if (clock) {
+        clock.lap('render')
+        lifecycle.record?.(ctx, {
+          name: component.getName(),
+          id: component.getId(),
+          kind: 'mount',
+          phases: clock.phases,
+          total: clock.total,
+        })
+      }
+
       return html
     })
   }
@@ -721,6 +738,7 @@ export class RequestHandler {
   ) {
     debug('updating component %s with updates %O and calls %O', snapshot.memo.name, updates, calls)
     let dataStore = getLivewireContext()?.dataStore ?? new DataStore(string.generateRandom(32))
+    const clock = lifecycle.record ? new PhaseClock() : null
     let [component, context] = await this.fromSnapshot(ctx, snapshot)
     let features = this.getFeatures().map((Feature) => new Feature(component, this.app))
 
@@ -732,10 +750,13 @@ export class RequestHandler {
       context.addMemo('path', path)
 
       await this.trigger('hydrate', component, memo, context)
+      clock?.lap('hydrate')
 
       await this.updateProperties(component, updates, data, context)
+      clock?.lap('update')
 
       await this.callMethods(component, calls, context)
+      clock?.lap('call')
 
       // handle declare properties, they should be set after mount
       this.setOrUpdateComponentView(component, ctx)
@@ -784,9 +805,21 @@ export class RequestHandler {
         context.addEffect('html', html)
       }
 
+      clock?.lap('render')
       await this.trigger('dehydrate', component, context)
 
       let newSnapshot = await this.snapshotManager.snapshot(component, context)
+
+      if (clock) {
+        clock.lap('dehydrate')
+        lifecycle.record?.(ctx, {
+          name: component.getName(),
+          id: component.getId(),
+          kind: 'update',
+          phases: clock.phases,
+          total: clock.total,
+        })
+      }
 
       return [newSnapshot, context.effects] as [ComponentSnapshot, ComponentEffects]
     })
