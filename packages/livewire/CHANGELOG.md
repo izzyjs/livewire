@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.2.1
+
+### Patch Changes
+
+- [#11](https://github.com/izzyjs/livewire/pull/11) [`7d584af`](https://github.com/izzyjs/livewire/commit/7d584af699b8af336b348250bf3110c2914f9823) Thanks [@lncitador](https://github.com/lncitador)! - Devtools: the Recorder's "Stop and save" button is readable again. It had no style of its own, so the browser drew it light grey with light text.
+
 ## 2.2.0
 
 ### Minor Changes
