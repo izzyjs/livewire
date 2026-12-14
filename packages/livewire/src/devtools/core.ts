@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { LivewireDevtools } from './devtools.js'
+import type { RequestProfiler } from './profiler.js'
 import { commandArgv, type DevtoolsPanel } from './panel.js'
 import type { CommandRunner } from './commands.js'
 import { listRoutes, type RouteRow } from './routes.js'
@@ -16,6 +17,14 @@ export interface CoreOptions {
     toJSON(): Record<string, any[]>
     match(uri: string, method: string, decode: boolean, hostname?: string | null): any
   }
+  /** Lifecycle and queries of each request (the Timeline and this page's card). */
+  profiler?: RequestProfiler
+  /** Whether a Lucid connection reports its queries; null without Lucid. */
+  queriesOn?: () => boolean | null
+  /** Where axe-core is installed in the app, for the Accessibility tab. */
+  resolveAxe?: () => string | null
+  /** Class file, locked and computed properties of a component (the Components tab). */
+  componentMeta?: (name: string) => Promise<unknown>
 }
 
 /** Packages whose version the Overview shows, when the app has them. */
@@ -113,6 +122,8 @@ export async function overview(
         }
       : null,
     request: path ? routeFor(rows, options, path) : null,
+    page: path && options.profiler ? options.profiler.latestPage(path) : null,
+    queries: options.queriesOn?.() ?? null,
     sections: await panel.overviewSections(),
   }
 }
@@ -132,6 +143,7 @@ export function registerCore(
     .registerBuiltinTab({ id: 'issues', title: 'Issues', order: 20 })
     .registerBuiltinTab({ id: 'timeline', title: 'Timeline', order: 30 })
     .registerBuiltinTab({ id: 'components', title: 'Components', order: 40 })
+    .registerBuiltinTab({ id: 'a11y', title: 'Accessibility', order: 45 })
     .registerBuiltinTab({ id: 'routes', title: 'Routes', order: 50 })
     .registerBuiltinTab({ id: 'commands', title: 'Commands', order: 60 })
 
@@ -139,6 +151,63 @@ export function registerCore(
     overview(panel, devtools, options, typeof input?.path === 'string' ? input.path : undefined)
   )
   panel.rpc('livewire:routes', () => listRoutes(options.router, options))
+  panel.rpc('livewire:a11y', () => {
+    const file = options.resolveAxe?.() ?? null
+    return {
+      available: Boolean(file),
+      version: file ? installedVersion(options.appRoot, 'axe-core') : null,
+    }
+  })
+
+  // State the browser saw an update throw away (an open menu, the focus, a typed value)
+  panel.rpc('livewire:issues.browser', (input: any) => {
+    const text = (value: unknown, max = 300) =>
+      typeof value === 'string' ? value.slice(0, max) : undefined
+    const issues = (Array.isArray(input?.issues) ? input.issues.slice(0, 20) : [])
+      .filter((issue: any) => issue?.rule === 'livewire/recreated-element')
+      .map((issue: any) => ({
+        rule: 'livewire/recreated-element',
+        level: 'warning' as const,
+        message: text(issue.message) ?? 'An element lost its state on an update',
+        why: 'Livewire threw this element away and put a new one in its place, so what the browser gave it (open, focus, typed text) is gone. It happens when the id or wire:key of the element, or of one around it, changes between renders.',
+        fix: 'Give the element and the ones around it fixed ids or a wire:key. To keep state across updates on purpose, keep it on the server (entangle it with a property).',
+        found: text(issue.found, 200),
+        component: text(issue.component, 100),
+        action: text(issue.action, 200),
+        url: text(issue.url, 500),
+      }))
+    return { added: devtools.report(issues, 'update').length }
+  })
+
+  const componentMeta = options.componentMeta
+  if (componentMeta) {
+    panel.rpc('livewire:components.meta', async (input: any) => {
+      const names = Array.isArray(input?.names) ? input.names.slice(0, 50) : []
+      return Promise.all(
+        names
+          .filter((name: unknown) => typeof name === 'string' && /^[\w.:/-]{1,200}$/.test(name))
+          .map((name: string) => componentMeta(name))
+      )
+    })
+  }
+
+  const profiler = options.profiler
+  if (profiler) {
+    panel.rpc('livewire:requests', () => ({
+      requests: profiler.list(),
+      queries: options.queriesOn?.() ?? null,
+      thresholds: { slow: profiler.options.slow, repeated: profiler.options.repeated },
+    }))
+    panel.rpc('livewire:requests.get', (input: any) => {
+      const profile = profiler.get(String(input?.id ?? ''))
+      if (!profile) throw new Error('This request is no longer kept')
+      return { ...profile, queriesOn: options.queriesOn?.() ?? null }
+    })
+    panel.rpc('livewire:requests.clear', () => {
+      profiler.clear()
+      return { cleared: true }
+    })
+  }
 
   panel.registerCommand({
     name: 'livewire:doctor',

@@ -124,6 +124,16 @@ export default class Livewire {
     return this.#registry.has(name)
   }
 
+  /** The class of a component by name (the devtools read its decorators). */
+  resolveComponent(name: string): Promise<ComponentConstructor> {
+    return this.#registry.resolve(name)
+  }
+
+  /** The file a component is defined in, for "Open in editor". */
+  componentSource(name: string): string | null {
+    return this.#registry.sourceFile(name)
+  }
+
   /**
    * Set query params for testing
    * PHP parity: withQueryParams($params)

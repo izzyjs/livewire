@@ -35,6 +35,7 @@
       source: 'adonisjs-livewire',
       builtin: true,
     },
+    { id: 'a11y', title: 'Accessibility', order: 45, source: 'adonisjs-livewire', builtin: true },
     { id: 'routes', title: 'Routes', order: 50, source: 'adonisjs-livewire', builtin: true },
     { id: 'commands', title: 'Commands', order: 60, source: 'adonisjs-livewire', builtin: true },
   ]
@@ -64,6 +65,13 @@
     commandsError: null,
     commandArgs: {},
     pickedRun: null,
+    pageProfile: false,
+    inspecting: false,
+    inspected: null,
+    meta: {},
+    edits: {},
+    editErrors: {},
+    a11y: { info: null, running: false, result: null, error: null, picked: null, auto: false },
   }
 
   const persist = () =>
@@ -91,9 +99,10 @@
       try {
         const plain = state.timeline
           .filter((entry) => entry.status !== 'pending')
-          .map(({ before, replaced, ...entry }) => ({
+          .map(({ before, replaced, lost, ...entry }) => ({
             ...entry,
             replaced: (replaced || []).map(({ el, ...item }) => item),
+            lost: (lost || []).map(({ el, ...item }) => item),
           }))
         sessionStorage.setItem(TIMELINE_STORE, JSON.stringify(plain))
       } catch {}
@@ -123,7 +132,8 @@
     document.querySelector('meta[name="csrf-token"]')?.content ||
     ''
   const path = () => location.pathname
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const plural = (n, word) =>
+    `${n} ${n === 1 ? word : /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`}`
   const time = (date) => date.toTimeString().slice(0, 8)
   const kb = (bytes) =>
     bytes === undefined || bytes === null
@@ -331,8 +341,10 @@
   // Elements with an id before a component's morph, and elements the morph added
   const before = new Map() // component id -> Element[]
   const added = new Map() // component id -> Element[]
+  const rowKey = (el) => el.parentElement?.closest?.('[wire\\:key]')?.getAttribute('wire:key') ?? ''
   const signature = (el) =>
     [
+      rowKey(el),
       el.tagName,
       el.getAttribute?.('name'),
       el.getAttribute?.('aria-label'),
@@ -360,6 +372,94 @@
     return replaced
   }
 
+  // ---- State an update threw away: an open menu, the focus, a typed value
+
+  const stateful = new Map() // component id -> [{ el, key, states }]
+  const keyOf = (el) =>
+    el.getAttribute('wire:key') ||
+    el.id ||
+    `${rowKey(el)}|${signature(el)}|${el.getAttribute('name') || ''}`
+
+  function statesOf(el) {
+    const states = []
+    if (el.hasAttribute('open') || el.matches?.(':popover-open')) states.push('open')
+    else if (el.getAttribute('aria-expanded') === 'true') states.push('expanded')
+    if (el === document.activeElement) states.push('focus')
+    if (
+      (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') &&
+      el.type !== 'hidden' &&
+      el.value !== el.defaultValue &&
+      !el.hasAttribute('wire:model') &&
+      ![...el.attributes].some((attr) => attr.name.startsWith('wire:model'))
+    )
+      states.push('typed value')
+    return states
+  }
+
+  /** Before a morph: elements of the component with state the browser gave them. */
+  function rememberState(componentId, el) {
+    const records = []
+    const candidates = el.querySelectorAll(
+      '[open], [aria-expanded="true"], input, textarea, [popover]'
+    )
+    for (const node of [...candidates, document.activeElement]) {
+      if (!node || node.nodeType !== 1 || !el.contains(node) || host.contains(node)) continue
+      const states = statesOf(node)
+      if (states.length) records.push({ el: node, key: keyOf(node), states })
+    }
+    stateful.set(componentId, records)
+  }
+
+  /**
+   * After a morph: state lost because the element was thrown away and a new one put in its
+   * place. Elements the update removed for good, or whose new copy kept the state, are fine.
+   */
+  function lostStateIn(componentId, componentEl) {
+    const records = stateful.get(componentId) || []
+    stateful.delete(componentId)
+    const lost = []
+    for (const record of records) {
+      if (record.el.isConnected) continue
+      const fresh = [...componentEl.querySelectorAll(record.el.tagName)].find(
+        (node) => keyOf(node) === record.key
+      )
+      if (!fresh) continue
+      const kept = statesOf(fresh)
+      const gone = record.states.filter(
+        (state) => !kept.includes(state) && !(state === 'expanded' && kept.includes('open'))
+      )
+      if (gone.length)
+        lost.push({
+          tag: record.el.tagName.toLowerCase(),
+          id: record.el.id || fresh.id || '',
+          key: record.el.getAttribute('wire:key') || '',
+          states: gone,
+          el: fresh,
+        })
+    }
+    // Report the outermost elements only: their children went with them
+    return lost.filter(
+      (item) => !lost.some((other) => other !== item && other.el.contains(item.el))
+    )
+  }
+
+  const describeLost = (item) =>
+    `<${item.tag}${item.id ? ` id="${item.id}"` : item.key ? ` wire:key="${item.key}"` : ''}>`
+
+  /** Sends what an update threw away to the Issues tab (and the terminal). */
+  function reportLostState(entry, lost) {
+    const issues = lost.map((item) => ({
+      rule: 'livewire/recreated-element',
+      level: 'warning',
+      message: `${describeLost(item)} lost its ${item.states.join(' and ')} on an update`,
+      found: describeLost(item),
+      component: entry.component,
+      action: entry.action,
+      url: location.pathname + location.search,
+    }))
+    rpc('livewire:issues.browser', { issues }).catch(() => {})
+  }
+
   /** `Server-Timing` of a Livewire update: `{ total, components: [ms…] }`. */
   function parseServerTiming(header) {
     const result = { total: null, components: [] }
@@ -384,7 +484,9 @@
       if (el === host) skip()
     })
     Livewire.hook('morph', ({ el, component }) => {
-      if (component) before.set(component.id, [...el.querySelectorAll('[id]')])
+      if (!component) return
+      before.set(component.id, [...el.querySelectorAll('[id]')])
+      rememberState(component.id, el)
     })
     Livewire.hook('morph.added', ({ el }) => {
       if (el.nodeType !== 1 || !el.id) return
@@ -415,6 +517,7 @@
         const length = Number(response?.headers?.get?.('content-length'))
         if (Number.isFinite(length) && length > 0) request.down = length
         request.serverMs = timing.total
+        request.serverId = response?.headers?.get?.('x-livewire-devtools-request') || null
         entries.forEach((entry, index) => {
           if (!entry) return
           entry.request = request
@@ -458,6 +561,12 @@
         setTimeout(() => {
           entry.replaced = replacedIn(component.id)
           if (entry.replaced.length) entry.status = 'replaced'
+          rerunAxeSoon()
+          entry.lost = lostStateIn(component.id, component.el)
+          if (entry.lost.length) {
+            entry.status = 'replaced'
+            reportLostState(entry, entry.lost)
+          }
           entry.diff = diff(entry.before, clone(component.canonical ?? component.snapshot?.data))
           delete entry.before
           persistTimeline()
@@ -629,6 +738,7 @@
     if (!state.open) return
     if (state.tab === 'overview') loadOverview()
     else if (state.tab === 'routes') loadRoutes()
+    else if (state.tab === 'a11y' && !state.a11y.info) loadA11y()
     else if (state.tab === 'commands') loadCommands()
   }
 
@@ -761,6 +871,7 @@
     if (id === 'components') return components().length
     if (id === 'routes') return state.routes ? state.routes.filter((r) => !r.internal).length : null
     if (id === 'commands') return state.commands?.running ? '…' : null
+    if (id === 'a11y') return state.a11y.result ? state.a11y.result.violations.length : null
     return state.badges[id] ?? null
   }
 
@@ -898,15 +1009,53 @@
                     request.middleware.join(', ')
                   )
                 : null,
-              h('div', {}, h('span', { class: 'dim' }, 'components '), components().length)
+              h('div', {}, h('span', { class: 'dim' }, 'components '), components().length),
+              data.page
+                ? h(
+                    'div',
+                    {},
+                    h('span', { class: 'dim' }, 'server '),
+                    `${msText(data.page.summary.duration ?? 0)} · ${plural(data.page.summary.queries, 'query')} ${msText(data.page.summary.queryTime)}`,
+                    data.page.summary.repeated
+                      ? h('span', { class: 'warn' }, ` · ${data.page.summary.repeated} N+1`)
+                      : null,
+                    data.page.summary.slow
+                      ? h('span', { class: 'warn' }, ` · ${data.page.summary.slow} slow`)
+                      : null
+                  )
+                : null
             )
           : h('div', { class: 'dim' }, `No route matches ${path()}`),
         h(
           'div',
           { class: 'actions' },
           request?.file ? h('a', { href: editorUrl(request.file, 1) }, 'Open handler') : null,
+          data.page
+            ? h(
+                'button',
+                {
+                  onclick: () => {
+                    state.pageProfile = !state.pageProfile
+                    render()
+                  },
+                },
+                state.pageProfile ? 'Hide server details' : 'Server details'
+              )
+            : null,
           h('button', { onclick: () => pickTab('routes') }, 'All routes')
-        )
+        ),
+        data.page && state.pageProfile
+          ? h(
+              'div',
+              { class: 'page-profile' },
+              data.page.components.map((record) => [
+                h('div', { class: 'mono small' }, `${record.name} · ${msText(record.total)}`),
+                lifecycleView(record),
+              ]),
+              h('h4', {}, 'Queries'),
+              queriesView({ ...data.page, queriesOn: data.queries })
+            )
+          : null
       ),
       ...data.sections.map((section) =>
         h(
@@ -1089,6 +1238,8 @@
   function resultOf(entry) {
     if (entry.status === 'pending') return h('span', { class: 'dim' }, '…')
     if (entry.status === 'failed') return h('span', { class: 'bad' }, 'failed')
+    if (entry.lost?.length)
+      return h('span', { class: 'warn' }, `${plural(entry.lost.length, 'element')} lost state`)
     if (entry.status === 'replaced')
       return h('span', { class: 'warn' }, `${plural(entry.replaced.length, 'element')} replaced`)
     return h('span', { class: 'good' }, entry.rendered ? 'morphed' : 'no render')
@@ -1125,7 +1276,12 @@
             h('span', { class: 'row-title mono' }, entry.action),
             h('span', { class: 'row-where' }, entry.component, ' · ', resultOf(entry))
           ),
-          h('span', { class: 'mono dim small' }, entry.ms !== undefined ? `${entry.ms} ms` : '')
+          h(
+            'span',
+            { class: 'row-side' },
+            h('span', { class: 'mono dim small' }, entry.ms !== undefined ? `${entry.ms} ms` : ''),
+            serverBadge(entry)
+          )
         )
       )
     )
@@ -1192,7 +1348,36 @@
               )
             ),
           ]
-        : null
+        : null,
+      current.lost?.length
+        ? [
+            h('h4', {}, 'State lost in this update'),
+            h(
+              'div',
+              { class: 'diff mono' },
+              current.lost.map((item) =>
+                h(
+                  'div',
+                  {},
+                  `${describeLost(item)} lost its ${item.states.join(' and ')} `,
+                  item.el
+                    ? h(
+                        'button',
+                        { class: 'link', onclick: () => highlight(item.el, `<${item.tag}>`) },
+                        'highlight'
+                      )
+                    : null
+                )
+              )
+            ),
+            h(
+              'div',
+              { class: 'dim small' },
+              'Livewire threw these elements away and put new ones in their place. Give them a fixed id or a wire:key, or keep the state on the server (an entangled property).'
+            ),
+          ]
+        : null,
+      serverView(current)
     )
     return h(
       'div',
@@ -1223,6 +1408,171 @@
     )
   }
 
+  // ------------------------------------------------ server side of requests
+
+  const profiles = new Map() // server request id -> profile | { error } | 'loading'
+  function profileOf(id) {
+    if (!id) return null
+    const known = profiles.get(id)
+    if (known) return known === 'loading' ? null : known
+    profiles.set(id, 'loading')
+    rpc('livewire:requests.get', { id })
+      .then((profile) => profiles.set(id, profile))
+      .catch((error) => profiles.set(id, { error: error.message }))
+      .finally(render)
+    return null
+  }
+
+  const PHASES = ['mount', 'hydrate', 'update', 'call', 'render', 'dehydrate']
+  const msText = (value) => (value < 1 ? `${value.toFixed(2)} ms` : `${Math.round(value)} ms`)
+
+  /** Bars of the lifecycle phases of one component. */
+  function lifecycleView(record) {
+    const total = Math.max(record.total, 0.01)
+    return h(
+      'div',
+      { class: 'phases' },
+      h(
+        'div',
+        { class: 'phase-bar' },
+        PHASES.filter((phase) => record.phases[phase] !== undefined).map((phase) =>
+          h('span', {
+            class: `phase ${phase}`,
+            style: `width:${Math.max((record.phases[phase] / total) * 100, 0.5)}%`,
+            title: `${phase} ${msText(record.phases[phase])}`,
+          })
+        )
+      ),
+      h(
+        'div',
+        { class: 'phase-legend mono small' },
+        PHASES.filter((phase) => record.phases[phase] !== undefined).map((phase) =>
+          h(
+            'span',
+            {},
+            h('i', { class: `phase ${phase}` }),
+            `${phase} ${msText(record.phases[phase])}`
+          )
+        )
+      )
+    )
+  }
+
+  /** Queries of a request, with N+1 and slow ones flagged. */
+  function queriesView(profile) {
+    if (profile.queriesOn === false && !profile.queries.length)
+      return h(
+        'div',
+        { class: 'dim' },
+        'Queries are not reported: set ',
+        h('span', { class: 'mono' }, 'debug: true'),
+        ' on the connection in config/database.ts (and keep ',
+        h('span', { class: 'mono' }, 'useAsyncLocalStorage: true'),
+        ' in config/app.ts).'
+      )
+    if (!profile.queries.length) return h('div', { class: 'dim' }, 'No queries')
+    const slow = profile.thresholds.slow
+    return [
+      profile.repeated.map((group) =>
+        h(
+          'div',
+          { class: 'query-warn' },
+          h('strong', {}, `N+1: ${group.count} times · ${msText(group.duration)}`),
+          h('div', { class: 'mono small' }, group.sql)
+        )
+      ),
+      h(
+        'div',
+        { class: 'queries' },
+        profile.queries.map((query) =>
+          h(
+            'div',
+            {
+              class: `query${query.duration >= slow ? ' slow' : ''}${query.error ? ' failed' : ''}`,
+            },
+            h('span', { class: 'mono query-ms' }, msText(query.duration)),
+            h(
+              'span',
+              { class: 'query-text' },
+              h('span', { class: 'mono' }, query.sql),
+              h(
+                'span',
+                { class: 'dim small' },
+                [
+                  query.model,
+                  query.method,
+                  query.connection,
+                  Array.isArray(query.bindings)
+                    ? JSON.stringify(query.bindings)
+                    : query.bindings
+                      ? `${plural(query.bindings, 'binding')} hidden`
+                      : null,
+                  query.inTransaction ? 'in transaction' : null,
+                  query.error ? `error: ${query.error}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              )
+            ),
+            h(
+              'button',
+              { class: 'link small', onclick: () => copy(query.sql, 'SQL copied') },
+              'copy'
+            )
+          )
+        )
+      ),
+      profile.droppedQueries
+        ? h('div', { class: 'dim small' }, `${profile.droppedQueries} more not kept`)
+        : null,
+    ]
+  }
+
+  /** `12 q` under a Timeline row once its request was loaded; amber with N+1 or slow ones. */
+  function serverBadge(entry) {
+    const profile = profiles.get(entry.request?.serverId)
+    if (!profile || profile === 'loading' || profile.error) return null
+    const { queries, slow, repeated } = profile.summary
+    return h(
+      'span',
+      {
+        class: `mono small ${slow || repeated ? 'warn' : 'dim'}`,
+        title: `${plural(queries, 'query')}${repeated ? `, ${repeated} N+1` : ''}${slow ? `, ${slow} slow` : ''}`,
+      },
+      `${queries} q`
+    )
+  }
+
+  /** Lifecycle and queries the server recorded for a Timeline entry. */
+  function serverView(entry) {
+    const id = entry.request?.serverId
+    if (!id) return null
+    const profile = profileOf(id)
+    if (!profile) return [h('h4', {}, 'Server'), h('div', { class: 'dim' }, 'Loading…')]
+    if (profile.error) return [h('h4', {}, 'Server'), h('div', { class: 'dim' }, profile.error)]
+    const mine = profile.components.find((item) => item.id === entry.id)
+    const others = profile.components.filter((item) => item !== mine)
+    const summary = profile.summary
+    return [
+      mine ? [h('h4', {}, 'Lifecycle'), lifecycleView(mine)] : null,
+      others.length
+        ? h(
+            'div',
+            { class: 'dim small' },
+            `Same request: ${others.map((item) => `${item.name} ${msText(item.total)}`).join(', ')}`
+          )
+        : null,
+      h(
+        'h4',
+        {},
+        `Queries · ${summary.queries} · ${msText(summary.queryTime)}`,
+        summary.slow ? h('span', { class: 'warn' }, ` · ${summary.slow} slow`) : null,
+        summary.repeated ? h('span', { class: 'warn' }, ` · ${summary.repeated} N+1`) : null
+      ),
+      queriesView(profile),
+    ]
+  }
+
   function metric(label, value) {
     return h(
       'div',
@@ -1234,59 +1584,429 @@
 
   // ---- Components
 
+  // ---- Inspector: from an element on the page to the templates and components around it
+
+  const SOURCE = 'data-dev-src'
+  const splitSource = (value) => {
+    const at = value.lastIndexOf(':')
+    return at > 0 ? { file: value.slice(0, at), line: Number(value.slice(at + 1)) || 1 } : null
+  }
+
+  /** The templates and Livewire components an element sits in, innermost first. */
+  function chainOf(el) {
+    const chain = []
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (node === host) break
+      const source = node.getAttribute(SOURCE)
+      if (source) {
+        const at = splitSource(source)
+        if (at) chain.push({ kind: 'template', ...at, el: node })
+      }
+      const id = node.getAttribute('wire:id')
+      if (id) {
+        const component = components().find((item) => item.id === id)
+        chain.push({ kind: 'component', id, name: component?.name || '?', el: node })
+      }
+    }
+    return chain
+  }
+
+  const describe = (el) =>
+    `<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${
+      typeof el.className === 'string' && el.className.trim()
+        ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}`
+        : ''
+    }>`
+
+  let inspectHover = null
+  function inspectAt(event) {
+    const el = event.composedPath?.()[0] || event.target
+    if (!el || el.nodeType !== 1 || el === host || host.contains(el)) return null
+    return el
+  }
+  function onInspectMove(event) {
+    const el = inspectAt(event)
+    if (!el || el === inspectHover) return
+    inspectHover = el
+    const nearest = chainOf(el)[0]
+    const label = nearest
+      ? nearest.kind === 'template'
+        ? `${nearest.file.split('/').pop()}:${nearest.line}`
+        : nearest.name
+      : describe(el)
+    clearHighlight()
+    const r = el.getBoundingClientRect()
+    overlay = h('div', { class: 'highlight inspecting' }, h('span', {}, label))
+    Object.assign(overlay.style, {
+      top: `${r.top - 2}px`,
+      left: `${r.left - 2}px`,
+      width: `${r.width + 4}px`,
+      height: `${r.height + 4}px`,
+    })
+    root.append(overlay)
+  }
+  function onInspectClick(event) {
+    const el = inspectAt(event)
+    if (!el) return
+    event.preventDefault()
+    event.stopPropagation()
+    stopInspecting()
+    state.inspected = { el, label: describe(el), chain: chainOf(el) }
+    const component = state.inspected.chain.find((item) => item.kind === 'component')
+    if (component) state.pickedComponent = component.id
+    state.tab = 'components'
+    persist()
+    toggle(true)
+  }
+  function onInspectKey(event) {
+    if (event.key === 'Escape') stopInspecting()
+  }
+  function startInspecting() {
+    if (state.inspecting) return
+    state.inspecting = true
+    document.addEventListener('mousemove', onInspectMove, true)
+    document.addEventListener('click', onInspectClick, true)
+    document.addEventListener('keydown', onInspectKey, true)
+    toast('Click an element · Esc to cancel')
+    render()
+  }
+  function stopInspecting() {
+    state.inspecting = false
+    inspectHover = null
+    document.removeEventListener('mousemove', onInspectMove, true)
+    document.removeEventListener('click', onInspectClick, true)
+    document.removeEventListener('keydown', onInspectKey, true)
+    clearHighlight()
+    render()
+  }
+
+  const isMac = /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent)
+  function inspectToolbar() {
+    return h(
+      'div',
+      { class: 'toolbar' },
+      h(
+        'button',
+        {
+          class: `ghost${state.inspecting ? ' active' : ''}`,
+          onclick: () => (state.inspecting ? stopInspecting() : startInspecting()),
+        },
+        state.inspecting ? 'Inspecting… (Esc)' : 'Inspect element'
+      ),
+      h('span', { class: 'dim small' }, `${isMac ? '⌘' : 'Ctrl'}+Shift+X`),
+      h('div', { class: 'grow' })
+    )
+  }
+
+  function inspectedView() {
+    const inspected = state.inspected
+    if (!inspected) return null
+    return h(
+      'div',
+      { class: 'inspected' },
+      h(
+        'div',
+        { class: 'card-head' },
+        h('span', { class: 'mono strong' }, inspected.label),
+        h(
+          'button',
+          {
+            class: 'link small',
+            onclick: () => {
+              state.inspected = null
+              render()
+            },
+          },
+          'close'
+        )
+      ),
+      inspected.chain.length
+        ? h(
+            'div',
+            { class: 'chain' },
+            inspected.chain.map((item) =>
+              h(
+                'div',
+                { class: 'chain-item' },
+                h(
+                  'span',
+                  { class: `chip ${item.kind}` },
+                  item.kind === 'template' ? 'template' : 'livewire'
+                ),
+                item.kind === 'template'
+                  ? h('span', { class: 'mono' }, `${item.file}:${item.line}`)
+                  : h('span', { class: 'mono' }, `${item.name} · ${item.id}`),
+                h('span', { class: 'grow' }),
+                item.kind === 'template' && editorUrl(item.file, item.line)
+                  ? h('a', { class: 'link small', href: editorUrl(item.file, item.line) }, 'open')
+                  : null,
+                item.kind === 'component'
+                  ? h(
+                      'button',
+                      {
+                        class: 'link small',
+                        onclick: () => {
+                          state.pickedComponent = item.id
+                          render()
+                        },
+                      },
+                      'data'
+                    )
+                  : null,
+                h(
+                  'button',
+                  {
+                    class: 'link small',
+                    onclick: () => highlight(item.el, item.name || item.file),
+                  },
+                  'highlight'
+                )
+              )
+            )
+          )
+        : h(
+            'div',
+            { class: 'dim small' },
+            'No template or component found around this element. Templates are marked when the dev server compiles them: reload the page if you just turned the panel on.'
+          )
+    )
+  }
+
+  // ---- Component classes: file, locked and computed properties
+
+  function metaOf(name) {
+    if (name in state.meta) return state.meta[name]
+    state.meta[name] = null
+    rpc('livewire:components.meta', { names: [name] })
+      .then(([meta]) => {
+        state.meta[name] = meta || { name, file: null, locked: [], computed: [] }
+      })
+      .catch(() => {
+        state.meta[name] = { name, file: null, locked: [], computed: [], error: true }
+      })
+      .finally(render)
+    return null
+  }
+
+  /** A synthesized value (model, date, collection…) is a [value, { s: … }] tuple in the snapshot. */
+  const isSynthesized = (raw) =>
+    Array.isArray(raw) && raw.length === 2 && raw[1] && typeof raw[1] === 'object' && 's' in raw[1]
+
+  function fieldValue(value) {
+    if (value === null) return 'null'
+    if (typeof value === 'string') return value
+    return JSON.stringify(value)
+  }
+
+  /** Turns the text of an edited field back into the type the property had. */
+  function parseField(text, previous) {
+    if (typeof previous === 'string') return text
+    if (typeof previous === 'number') {
+      const number = Number(text)
+      if (text.trim() === '' || Number.isNaN(number)) throw new Error('Not a number')
+      return number
+    }
+    if (typeof previous === 'boolean') {
+      if (text !== 'true' && text !== 'false') throw new Error('true or false')
+      return text === 'true'
+    }
+    return JSON.parse(text)
+  }
+
+  async function saveField(component, key, previous) {
+    const editKey = `${component.id}:${key}`
+    try {
+      const value = parseField(state.edits[editKey], previous)
+      delete state.editErrors[editKey]
+      await component.$wire.set(key, value)
+      delete state.edits[editKey]
+      toast(`${key} saved`)
+    } catch (error) {
+      state.editErrors[editKey] = error.message
+    }
+    render()
+  }
+
+  function dataEditor(component, meta) {
+    const data = component.canonical ?? {}
+    const raw = component.snapshot?.data ?? {}
+    const keys = Object.keys(data)
+    if (!keys.length) return h('div', { class: 'dim' }, 'No public properties')
+    return h(
+      'div',
+      { class: 'fields' },
+      keys.map((key) => {
+        const value = data[key]
+        const editKey = `${component.id}:${key}`
+        const locked = meta?.locked?.includes(key)
+        const synthesized = isSynthesized(raw[key])
+        const readOnly = locked || synthesized
+        const editing = editKey in state.edits
+        const text = editing ? state.edits[editKey] : fieldValue(value)
+        const multiline = value !== null && typeof value === 'object'
+        const input = h(multiline ? 'textarea' : 'input', {
+          'class': `field mono${multiline ? ' json' : ''}`,
+          'data-key': `edit:${editKey}`,
+          'value': text,
+          'rows': multiline ? Math.min(8, text.split('\n').length + 1) : undefined,
+          'disabled': readOnly,
+          'spellcheck': 'false',
+          'oninput': (event) => {
+            state.edits[editKey] = event.target.value
+          },
+          'onkeydown': (event) => {
+            if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              state.edits[editKey] = event.target.value
+              saveField(component, key, value)
+            }
+            if (event.key === 'Escape') {
+              delete state.edits[editKey]
+              delete state.editErrors[editKey]
+              render()
+            }
+          },
+        })
+        if (multiline && !editing) input.value = JSON.stringify(value, null, 2)
+        return h(
+          'div',
+          { class: 'field-row' },
+          h(
+            'label',
+            { class: 'mono' },
+            key,
+            locked
+              ? h(
+                  'span',
+                  { class: 'chip', title: '@locked(): the browser may not change it' },
+                  'locked'
+                )
+              : null,
+            synthesized
+              ? h(
+                  'span',
+                  { class: 'chip', title: 'A model, date or other synthesized value' },
+                  raw[key][1].s
+                )
+              : null
+          ),
+          input,
+          readOnly
+            ? null
+            : h(
+                'div',
+                { class: 'field-actions' },
+                h(
+                  'button',
+                  {
+                    class: 'link small',
+                    onclick: () => {
+                      state.edits[editKey] =
+                        state.edits[editKey] ??
+                        (multiline ? JSON.stringify(value, null, 2) : fieldValue(value))
+                      saveField(component, key, value)
+                    },
+                  },
+                  'save'
+                ),
+                state.editErrors[editKey]
+                  ? h('span', { class: 'bad small' }, state.editErrors[editKey])
+                  : null
+              )
+        )
+      }),
+      h(
+        'div',
+        { class: 'dim small' },
+        'Saving sends $wire.set() to the server, like wire:model. Enter saves a field, Esc undoes the edit.'
+      )
+    )
+  }
+
   function componentsView() {
     const list = components()
     if (!list.length) {
-      return h('div', { class: 'empty' }, h('strong', {}, 'No Livewire components on this page'))
+      return h(
+        'div',
+        { class: 'issues' },
+        inspectToolbar(),
+        inspectedView(),
+        h('div', { class: 'empty' }, h('strong', {}, 'No Livewire components on this page'))
+      )
     }
     const current = list.find((c) => c.id === state.pickedComponent) || list[0]
-    let data = ''
-    try {
-      data = JSON.stringify(current.canonical ?? current.snapshot?.data ?? {}, null, 2)
-    } catch {
-      data = '(not serializable)'
-    }
     const ids = current.el.querySelectorAll('[id]').length
+    const meta = metaOf(current.name)
+    const template = current.el.getAttribute?.(SOURCE)
+    const templateAt = template ? splitSource(template) : null
     return h(
       'div',
-      { class: 'split' },
+      { class: 'issues' },
+      inspectToolbar(),
+      inspectedView(),
       h(
         'div',
-        { class: 'list' },
-        list.map((c) =>
-          h(
-            'button',
-            {
-              class: `row${c === current ? ' active' : ''}`,
-              onclick: () => {
-                state.pickedComponent = c.id
-                render()
-              },
-              onmouseenter: () => highlight(c.el, c.name),
-            },
+        { class: 'split' },
+        h(
+          'div',
+          { class: 'list' },
+          list.map((c) =>
             h(
-              'span',
-              { class: 'row-text' },
-              h('span', { class: 'row-title' }, c.name),
-              h('span', { class: 'row-where mono' }, c.id)
+              'button',
+              {
+                class: `row${c === current ? ' active' : ''}`,
+                onclick: () => {
+                  state.pickedComponent = c.id
+                  render()
+                },
+                onmouseenter: () => highlight(c.el, c.name),
+              },
+              h(
+                'span',
+                { class: 'row-text' },
+                h('span', { class: 'row-title' }, c.name),
+                h('span', { class: 'row-where mono' }, c.id)
+              )
             )
           )
-        )
-      ),
-      h(
-        'div',
-        { class: 'detail' },
-        h('div', { class: 'detail-head' }, h('h2', {}, current.name)),
-        h(
-          'div',
-          { class: 'mono dim' },
-          `wire:id ${current.id} · ${plural(ids, 'element')} with an id`
         ),
-        h('pre', { class: 'mono data' }, data),
         h(
           'div',
-          { class: 'actions' },
-          h('button', { onclick: () => highlight(current.el, current.name) }, 'Highlight on page')
+          { class: 'detail' },
+          h('div', { class: 'detail-head' }, h('h2', {}, current.name)),
+          h(
+            'div',
+            { class: 'mono dim' },
+            `wire:id ${current.id} · ${plural(ids, 'element')} with an id`
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            h(
+              'button',
+              { onclick: () => highlight(current.el, current.name) },
+              'Highlight on page'
+            ),
+            meta?.file && editorUrl(meta.file, 1)
+              ? h('a', { href: editorUrl(meta.file, 1) }, `Open ${meta.file.split('/').pop()}`)
+              : null,
+            templateAt && editorUrl(templateAt.file, templateAt.line)
+              ? h(
+                  'a',
+                  { href: editorUrl(templateAt.file, templateAt.line) },
+                  `Open ${templateAt.file.split('/').pop()}`
+                )
+              : null
+          ),
+          meta?.computed?.length
+            ? h(
+                'div',
+                { class: 'dim small' },
+                `Computed (read on the server only): ${meta.computed.join(', ')}`
+              )
+            : null,
+          h('h4', {}, 'Data'),
+          dataEditor(current, meta)
         )
       )
     )
@@ -1308,6 +2028,251 @@
       )
       .join('/')
     return new RegExp(`^${source}/?$`).test(url)
+  }
+
+  // ---- Accessibility: axe-core on this page, loaded from the app's node_modules
+
+  async function loadA11y() {
+    try {
+      state.a11y.info = await rpc('livewire:a11y')
+    } catch (error) {
+      state.a11y.info = { available: false, error: error.message }
+    }
+    render()
+  }
+
+  let axeLoading = null
+  function loadAxe() {
+    if (window.axe) return Promise.resolve(window.axe)
+    axeLoading ??= new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = '/__livewire/devtools/axe.js'
+      const nonce = document.querySelector('script[nonce]')?.nonce
+      if (nonce) script.nonce = nonce
+      script.onload = () =>
+        window.axe ? resolve(window.axe) : reject(new Error('axe did not load'))
+      script.onerror = () => {
+        axeLoading = null
+        reject(new Error('Could not load axe-core'))
+      }
+      document.head.append(script)
+    })
+    return axeLoading
+  }
+
+  async function runAxe() {
+    if (state.a11y.running) return
+    state.a11y.running = true
+    state.a11y.error = null
+    render()
+    try {
+      const axe = await loadAxe()
+      const result = await axe.run(
+        { exclude: [['livewire-devtools']] },
+        { resultTypes: ['violations'] }
+      )
+      const order = { critical: 0, serious: 1, moderate: 2, minor: 3 }
+      state.a11y.result = {
+        at: new Date(),
+        violations: result.violations.sort(
+          (a, b) => (order[a.impact] ?? 4) - (order[b.impact] ?? 4)
+        ),
+        passes: result.passes?.length ?? null,
+      }
+    } catch (error) {
+      state.a11y.error = error.message
+    }
+    state.a11y.running = false
+    render()
+  }
+
+  let axeTimer = null
+  function rerunAxeSoon() {
+    if (!state.a11y.auto) return
+    clearTimeout(axeTimer)
+    axeTimer = setTimeout(runAxe, 400)
+  }
+
+  function a11yView() {
+    const a11y = state.a11y
+    if (!a11y.info) return h('div', { class: 'empty' }, 'Loading…')
+    if (!a11y.info.available) {
+      return h(
+        'div',
+        { class: 'empty' },
+        h('strong', {}, 'axe-core is not installed in this app'),
+        h(
+          'span',
+          {},
+          'The Accessibility tab runs axe-core on this page. Add it as a dev dependency:'
+        ),
+        h(
+          'div',
+          { class: 'actions' },
+          h('code', { class: 'mono' }, 'npm i -D axe-core'),
+          h('button', { onclick: () => copy('npm i -D axe-core', 'Copied') }, 'Copy')
+        )
+      )
+    }
+    const violations = a11y.result?.violations || []
+    const current = violations.find((v) => v.id === a11y.picked) || violations[0]
+    const toolbar = h(
+      'div',
+      { class: 'toolbar' },
+      h(
+        'button',
+        { class: 'ghost', disabled: a11y.running, onclick: runAxe },
+        a11y.running ? 'Running…' : a11y.result ? 'Run again' : 'Run axe'
+      ),
+      h(
+        'label',
+        { class: 'check' },
+        h('input', {
+          type: 'checkbox',
+          checked: a11y.auto,
+          onchange: (event) => {
+            a11y.auto = event.target.checked
+            if (a11y.auto) runAxe()
+          },
+        }),
+        'After each update'
+      ),
+      h('div', { class: 'grow' }),
+      h(
+        'span',
+        { class: 'dim small' },
+        a11y.result
+          ? `${plural(violations.length, 'rule')} broken · ${time(a11y.result.at)} · axe-core ${a11y.info.version || ''}`
+          : `axe-core ${a11y.info.version || ''}`
+      )
+    )
+    if (a11y.error)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h('div', { class: 'empty' }, h('strong', {}, a11y.error))
+      )
+    if (!a11y.result)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h(
+          'div',
+          { class: 'empty' },
+          'Checks this page against WCAG rules with axe-core. The panel itself is left out.'
+        )
+      )
+    if (!violations.length)
+      return h(
+        'div',
+        { class: 'issues' },
+        toolbar,
+        h('div', { class: 'empty' }, h('strong', { class: 'good' }, 'No violations found'))
+      )
+    return h(
+      'div',
+      { class: 'issues' },
+      toolbar,
+      h(
+        'div',
+        { class: 'split' },
+        h(
+          'div',
+          { class: 'list' },
+          violations.map((v) =>
+            h(
+              'button',
+              {
+                class: `row${v === current ? ' active' : ''}`,
+                onclick: () => {
+                  a11y.picked = v.id
+                  render()
+                },
+              },
+              h('span', {
+                class: `level ${v.impact === 'critical' || v.impact === 'serious' ? 'error' : 'warning'}`,
+              }),
+              h(
+                'span',
+                { class: 'row-text' },
+                h('span', { class: 'row-title' }, v.help),
+                h(
+                  'span',
+                  { class: 'row-where mono' },
+                  `${v.id} · ${v.impact} · ${plural(v.nodes.length, 'element')}`
+                )
+              )
+            )
+          )
+        ),
+        h(
+          'div',
+          { class: 'detail' },
+          h('div', { class: 'detail-head' }, h('h2', {}, current.help)),
+          h('div', { class: 'dim' }, current.description),
+          h(
+            'div',
+            { class: 'actions' },
+            h('a', { href: current.helpUrl, target: '_blank', rel: 'noreferrer' }, 'How to fix'),
+            h(
+              'button',
+              {
+                onclick: () =>
+                  copy(
+                    [
+                      `Accessibility: ${current.help} (${current.id}, ${current.impact})`,
+                      `Page: ${location.pathname}`,
+                      ...current.nodes
+                        .slice(0, 10)
+                        .map(
+                          (node) =>
+                            `- ${node.target.join(' ')}: ${node.failureSummary?.split('\n').slice(1).join(' ').trim()}`
+                        ),
+                      current.helpUrl,
+                    ].join('\n'),
+                    'Copied for an agent'
+                  ),
+              },
+              'Copy for an agent'
+            )
+          ),
+          h('h4', {}, plural(current.nodes.length, 'element')),
+          current.nodes.slice(0, 50).map((node) => {
+            let el = null
+            try {
+              el = document.querySelector(node.target[0])
+            } catch {}
+            const template = el?.closest?.(`[${SOURCE}]`)?.getAttribute(SOURCE)
+            const at = template ? splitSource(template) : null
+            return h(
+              'div',
+              { class: 'a11y-node' },
+              h('div', { class: 'mono small' }, node.target.join(' ')),
+              h('div', { class: 'mono small dim' }, node.html.slice(0, 200)),
+              h(
+                'div',
+                { class: 'small' },
+                (node.failureSummary || '').split('\n').slice(1).join(' ').trim()
+              ),
+              h(
+                'div',
+                { class: 'actions' },
+                el ? h('button', { onclick: () => highlight(el, current.id) }, 'Highlight') : null,
+                at && editorUrl(at.file, at.line)
+                  ? h(
+                      'a',
+                      { href: editorUrl(at.file, at.line) },
+                      `Open ${at.file.split('/').pop()}`
+                    )
+                  : null
+              )
+            )
+          })
+        )
+      )
+    )
   }
 
   function routesView() {
@@ -1554,6 +2519,7 @@
     if (tab.id === 'overview') return overviewView()
     if (tab.id === 'timeline') return timelineView()
     if (tab.id === 'components') return componentsView()
+    if (tab.id === 'a11y') return a11yView()
     if (tab.id === 'routes') return routesView()
     if (tab.id === 'commands') return commandsView()
     return issuesView()
@@ -1673,6 +2639,10 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.altKey && event.shiftKey && event.code === 'KeyL') toggle(!state.open)
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'KeyX') {
+      event.preventDefault()
+      state.inspecting ? stopInspecting() : startInspecting()
+    }
   })
   document.addEventListener('livewire:init', trackLivewire)
   document.addEventListener('livewire:navigated', () => {
@@ -1808,6 +2778,37 @@ td.method { color: #86EFAC; white-space: nowrap; }
 .strong { font-weight: 600; color: #FAFAF9; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #D6D3D1; }
 .good { color: #86EFAC; } .bad { color: #FCA5A5; } .warn { color: #FCD34D; }
+.phases { display: flex; flex-direction: column; gap: 6px; }
+.phase-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #2E2A27; }
+.phase-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #D6D3D1; }
+.phase-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.phase.mount { background: #A78BFA; } .phase.hydrate { background: #60A5FA; } .phase.update { background: #34D399; }
+.phase.call { background: #FBBF24; } .phase.render { background: #F97316; } .phase.dehydrate { background: #F472B6; }
+.queries { display: flex; flex-direction: column; border: 1px solid #2E2A27; border-radius: 10px; overflow: hidden; }
+.query { display: flex; gap: 10px; align-items: flex-start; padding: 6px 10px; border-bottom: 1px solid #262220; font-size: 12px; }
+.query:last-child { border-bottom: 0; }
+.query.slow .query-ms { color: #FCD34D; } .query.failed .query-ms { color: #FCA5A5; }
+.query-ms { flex-shrink: 0; width: 64px; color: #A8A29E; }
+.query-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; word-break: break-word; }
+.query-warn { padding: 8px 10px; border-radius: 10px; background: #3B2A12; color: #FCD34D; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.inspected { margin: 10px 14px 0; padding: 10px 12px; border: 1px solid #3A3532; border-radius: 12px; background: #231F1D; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.chain { display: flex; flex-direction: column; gap: 4px; }
+.chain-item { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.chip { display: inline-block; padding: 0 6px; margin-left: 6px; border-radius: 999px; font-size: 10.5px; line-height: 17px; background: #2E2A27; color: #A8A29E; font-family: inherit; }
+.chain-item .chip { margin-left: 0; }
+.chip.template { background: #172554; color: #93C5FD; } .chip.component { background: #3A1F12; color: #FDBA74; }
+.fields { display: flex; flex-direction: column; gap: 10px; }
+.field-row { display: flex; flex-direction: column; gap: 4px; }
+.field-row label { font-size: 12px; color: #D6D3D1; }
+.field-row .field { width: 100%; box-sizing: border-box; }
+.field.json { height: auto; padding: 6px 9px; min-height: 60px; resize: vertical; font-size: 12px; }
+.field[disabled] { opacity: .6; }
+.field-actions { display: flex; gap: 10px; align-items: center; }
+.highlight.inspecting { transition: none; }
+.ghost.active { background: #E8430E; color: #FFF; }
+.a11y-node { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid #262220; word-break: break-word; }
+.page-profile { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 20px; color: #A8A29E; text-align: center; }
 .empty strong { color: #FAFAF9; }

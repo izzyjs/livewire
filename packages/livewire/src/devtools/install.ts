@@ -5,12 +5,18 @@ import { isAbsolute, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
 import edge from 'edge.js'
 import { defaultConfig, type Config } from '../define_config.js'
 import { LivewireDevtools, describeAction } from './devtools.js'
 import { DevtoolsPanel } from './panel.js'
 import { CommandRunner } from './commands.js'
 import { registerCore } from './core.js'
+import { RequestProfiler } from './profiler.js'
+import { lifecycle } from './lifecycle.js'
+import { getLivewireContext } from '../store.js'
+import { componentMeta } from './components.js'
+import { markTemplateSource } from './source_marks.js'
 
 export function devtoolsConfig(config: Partial<Config>): Config['devtools'] {
   return {
@@ -163,6 +169,15 @@ async function registerPanelRoutes(
 
   router.get('/__livewire/devtools/tabs', async () => ({ tabs: panel.tabs() }))
 
+  // axe-core for the Accessibility tab, from the app's own node_modules (never a CDN)
+  router.get('/__livewire/devtools/axe.js', async ({ response }) => {
+    const file = resolveAxe(fileURLToPath(app.appRoot))
+    if (!file) return response.notFound({ error: 'axe-core is not installed' })
+    response.type('text/javascript')
+    response.header('Cache-Control', 'no-cache')
+    return readFileSync(file, 'utf-8')
+  })
+
   // The module of a tab another package registered, read on each request so edits show up
   router.get('/__livewire/devtools/tabs/:id', async ({ params, response }) => {
     const source = panel.tabScript(String(params.id).replace(/\.js$/, ''))
@@ -225,6 +240,26 @@ async function registerPanelRoutes(
  * Turns the checks on for the dev server: on by default in development, off
  * in production and tests, `devtools.enabled` forces either.
  */
+/** `axe-core/axe.min.js` as installed in the app, or null. */
+export function resolveAxe(appRoot: string): string | null {
+  try {
+    return createRequire(join(appRoot, 'package.json')).resolve('axe-core/axe.min.js')
+  } catch {
+    return null
+  }
+}
+
+/** Whether a Lucid connection reports its queries (`debug: true`). */
+export function lucidDebugOn(app: ApplicationService) {
+  try {
+    const database = app.config.get<any>('database', null)
+    if (!database?.connections) return null
+    return Object.values<any>(database.connections).some((connection) => connection?.debug)
+  } catch {
+    return null
+  }
+}
+
 export async function installDevtools(app: ApplicationService, config: Partial<Config>) {
   const settings = devtoolsConfig(config)
   const enabled = settings.enabled ?? app.inDev
@@ -235,8 +270,29 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
   // For the Vite plugin, which runs in this process under `node ace serve`
   ;(globalThis as any).__adonisLivewireDevtools = devtools
 
+  // The inspector: mark the first element of each component template with its file
+  if (settings.panel) {
+    const appRoot = fileURLToPath(app.appRoot)
+    const roots = [
+      app.viewsPath('components'),
+      app.makePath(config.view_namespace ?? defaultConfig.view_namespace),
+    ].map((root) => root.replace(/[\\/]+$/, '') + '/')
+    edge.processor.process('raw', (value: { raw: string; path: string }) => {
+      if (!roots.some((root) => value.path.startsWith(root))) return
+      value.raw = markTemplateSource(
+        value.raw,
+        value.path.slice(appRoot.length).replace(/^[\\/]/, '')
+      )
+    })
+  }
+
+  const profiler = new RequestProfiler(settings.queries)
+  app.container.singleton('livewire.devtools.profiler' as any, () => profiler)
+  lifecycle.record = (ctx, record) => profiler.recordLifecycle(ctx, record)
+
   if (settings.panel) {
     const panel = new DevtoolsPanel()
+    profiler.onComplete((summary) => panel.broadcast('request', summary))
     const appRoot = fileURLToPath(app.appRoot)
     const runner = new CommandRunner(appRoot, panel, settings.commands && !app.inProduction)
     registerCore(panel, devtools, runner, {
@@ -245,6 +301,11 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
       doctor: settings.doctor,
       doctorReport: 'tmp/livewire-doctor.json',
       router: await app.container.make('router'),
+      profiler,
+      queriesOn: () => lucidDebugOn(app),
+      resolveAxe: () => resolveAxe(appRoot),
+      componentMeta: async (name) =>
+        componentMeta((await app.container.make('livewire')) as any, appRoot, name),
     })
     app.container.singleton('livewire.devtools.panel' as any, () => panel)
     await registerPanelRoutes(app, devtools, panel, settings)
@@ -252,9 +313,22 @@ export async function installDevtools(app: ApplicationService, config: Partial<C
   }
 
   const emitter = await app.container.make('emitter')
-  emitter.on('http:request_completed', ({ ctx }: { ctx: HttpContext }) => {
+  emitter.on(
+    'http:request_completed',
+    ({ ctx, duration }: { ctx: HttpContext; duration?: [number, number] }) => {
+      try {
+        if (!ctx.request.url().startsWith('/__livewire/'))
+          profiler.complete(ctx, duration ? duration[0] * 1e3 + duration[1] / 1e6 : 0)
+      } catch {}
+      try {
+        inspectResponse(devtools, ctx)
+      } catch {}
+    }
+  )
+  const { HttpContext: Context } = await import('@adonisjs/core/http')
+  emitter.on('db:query' as any, (event: any) => {
     try {
-      inspectResponse(devtools, ctx)
+      profiler.recordQuery(Context.get() ?? getLivewireContext()?.ctx, event)
     } catch {}
   })
 

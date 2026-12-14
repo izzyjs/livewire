@@ -121,6 +121,18 @@ export const defaultConfig = {
      * ui:add…) as `node ace` in a child process. Never in production.
      */
     commands: true,
+    /**
+     * Lucid queries in the Timeline. They are reported when the connection has
+     * `debug: true` and the app uses AsyncLocalStorage (`useAsyncLocalStorage`
+     * in config/app.ts). `slow` flags queries slower than this many ms,
+     * `repeated` flags a query run this many times in one request (N+1), and
+     * `bindings` keeps the values bound to each query (they can hold personal data).
+     */
+    queries: { slow: 100, repeated: 5, bindings: false } as {
+      slow: number
+      repeated: number
+      bindings: boolean
+    },
     doctor: {
       /**
        * Logs in before visiting pages behind authentication: the doctor

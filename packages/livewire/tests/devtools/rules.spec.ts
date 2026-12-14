@@ -124,6 +124,24 @@ test.group('devtools rules', () => {
     assert.lengthOf(findUnstableIds(before, before), 0)
   })
 
+  test('does not pair elements of different keyed rows', ({ assert }) => {
+    // A filter swapped the rows: other records, other ids, nothing recreated
+    const rows = (ids: number[]) =>
+      ids
+        .map(
+          (id) =>
+            `<li wire:key="activity-${id}"><input aria-label="Complete Call" id="done-${id}"><br><izzy-menu id="menu-${id}"></izzy-menu></li>`
+        )
+        .join('')
+    assert.lengthOf(findUnstableIds(rows([59, 60]), rows([18, 21])), 0)
+    // The same row whose inner id changed is still reported
+    const changed = findUnstableIds(
+      '<li wire:key="r1"><input name="a" id="x-1"></li>',
+      '<li wire:key="r1"><input name="a" id="x-2"></li>'
+    )
+    assert.lengthOf(changed, 1)
+  })
+
   test('reports a changing element in a loop once', ({ assert }) => {
     const render = (seed: string) =>
       [1, 2, 3].map((n) => `<div role="menu" id="m-${seed}${n}"></div>`).join('')

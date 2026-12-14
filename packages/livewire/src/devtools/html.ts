@@ -30,7 +30,7 @@ export interface TextNode {
 
 export type Token = StartTag | EndTag | TextNode | { type: 'comment'; start: number; end: number }
 
-const VOID = new Set([
+export const VOID = new Set([
   'area',
   'base',
   'br',
