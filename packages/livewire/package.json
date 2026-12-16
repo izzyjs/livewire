@@ -106,6 +106,9 @@
     "playwright": "^1.62.1"
   },
   "peerDependenciesMeta": {
+    "@adonisjs/lucid": {
+      "optional": true
+    },
     "@adonisjs/transmit": {
       "optional": true
     },
