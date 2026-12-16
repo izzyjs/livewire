@@ -8,7 +8,7 @@ Lifecycle hooks allow you to execute custom code at specific stages of a compone
 
 | Lifecycle Hook | Execution Timing |
 |---|---|
-| `mount(...params)` | Runs once when the component is initially created and mounted. Accepts parameters passed from templates. |
+| `mount(params)` | Runs once when the component is initially created and mounted. Receives one object with the parameters passed from the template or the route. |
 | `updating(property, value)` | Runs before any component property is updated from incoming request data. |
 | `updating<Property>(value)` | Runs before a specific property is updated (PascalCase method name). |
 | `updated(property, value)` | Runs after any component property has been updated. |
@@ -16,7 +16,7 @@ Lifecycle hooks allow you to execute custom code at specific stages of a compone
 
 ## The Mount Hook (`mount`)
 
-The `mount()` method runs once during initial component creation. It is the primary location for initializing properties, querying initial database records, or parsing parameters:
+The `mount()` method runs once during initial component creation. It is the primary location for initializing properties, querying initial database records, or parsing parameters. It receives a single object holding every parameter, so destructure the ones you need. `<livewire:edit-user :userId="user.id" />` calls `mount({ userId })`:
 
 ```ts
 import { Component } from 'adonisjs-livewire'
@@ -27,7 +27,7 @@ export default class EditUser extends Component {
   username = ''
   email = ''
 
-  async mount(userId: number) {
+  async mount({ userId }: { userId: number }) {
     this.userId = userId
     const user = await User.findOrFail(userId)
     this.username = user.username

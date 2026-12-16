@@ -67,7 +67,7 @@ import { Component } from 'adonisjs-livewire'
 export default class EditPost extends Component {
   post!: { id: number; title: string }
 
-  async mount(id: number) {
+  async mount({ id }: { id: string }) {
     this.post = await Post.findOrFail(id)
   }
 
@@ -149,7 +149,7 @@ import { Component } from 'adonisjs-livewire'
 export default class PostsEdit extends Component {
   post!: { id: number; title: string }
 
-  async mount(id: number) {
+  async mount({ id }: { id: string }) {
     this.post = await Post.findOrFail(id)
   }
 
@@ -167,7 +167,7 @@ import { Component } from 'adonisjs-livewire'
 export default class PostsShow extends Component {
   post!: { id: number; title: string }
 
-  async mount(id: number) {
+  async mount({ id }: { id: string }) {
     this.post = await Post.findOrFail(id)
   }
 

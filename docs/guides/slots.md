@@ -68,7 +68,7 @@ export default class TodoCount extends Component {
 }
 ```
 
-`declare todos: Todo[]` is enough — the mount lifecycle assigns matching param names straight onto matching property names automatically. Declare an explicit `mount(todos: Todo[])` method instead if you need to validate or transform the value first (see [Lifecycle Hooks](lifecycle-hooks)).
+`declare todos: Todo[]` is enough — the mount lifecycle assigns matching param names straight onto matching property names automatically. Declare an explicit `mount({ todos }: { todos: Todo[] })` method instead if you need to validate or transform the value first (see [Lifecycle Hooks](lifecycle-hooks)).
 
 ### Passing Static Props
 
@@ -333,7 +333,7 @@ Nested components are better when you need true encapsulation and reusability.
 **You need separate lifecycle hooks**
 
 ```ts
-async mount(todo: Todo) {
+async mount({ todo }: { todo: Todo }) {
   // authorize, transform, etc.
 }
 
