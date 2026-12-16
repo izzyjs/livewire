@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import string from '@poppinss/utils/string'
 import { Synth } from './synth.js'
 import { BaseModel } from '@adonisjs/lucid/orm'
+import { errors } from '@adonisjs/lucid'
 import { type Config, defaultConfig } from '../define_config.js'
 
 export class ModelSynth extends Synth {
@@ -48,7 +49,14 @@ export class ModelSynth extends Synth {
       return new Model()
     }
 
-    return await Model.find(meta.key)
+    // A row that disappeared between requests is a 404 (E_ROW_NOT_FOUND),
+    // not a silent `null` the component trips over later.
+    // PHP parity: firstOrFail.
+    const model = await Model.find(meta.key)
+    if (!model) {
+      throw new errors.E_ROW_NOT_FOUND(Model)
+    }
+    return model
   }
 
   async #resolveModel(name: string): Promise<any> {

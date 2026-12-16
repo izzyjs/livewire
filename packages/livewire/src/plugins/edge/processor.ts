@@ -16,35 +16,27 @@
  */
 export function processLivewireComponents(raw: string): string {
   // Pass 1: Self-closing form: <livewire:name attrs />
-  let selfClosingRegex = /<livewire:([a-zA-Z0-9\.\-]+)([^>]*)\/>/g
-  let selfClosingMatches = raw.match(selfClosingRegex)
+  // One pass each, with a replacer function: a string replacement would
+  // interpret `$&`, `$1`, `$'`... inside the attributes, and searching for
+  // each match again from the start is quadratic.
+  if (!raw.includes('<livewire:')) return raw
 
-  if (selfClosingMatches) {
-    for (const match of selfClosingMatches) {
-      let [, component, props] = match.match(/<livewire:([a-zA-Z0-9\.\-:.]+)([^>]*)\/>/) || []
-      let { attrs, opts, resolvedComponent } = parseLivewireAttributes(component, props)
+  raw = raw.replace(/<livewire:([a-zA-Z0-9\.\-]+)([^>]*)\/>/g, (match) => {
+    let [, component, props] = match.match(/<livewire:([a-zA-Z0-9\.\-:.]+)([^>]*)\/>/) || []
+    let { attrs, opts, resolvedComponent } = parseLivewireAttributes(component, props)
 
-      raw = raw.replace(match, `@!livewire(${resolvedComponent}, ${attrs}, ${opts})\n`)
-    }
-  }
+    return `@!livewire(${resolvedComponent}, ${attrs}, ${opts})\n`
+  })
 
   // Pass 2: Block form: <livewire:name attrs>body</livewire:name>
-  let blockRegex = /<livewire:([a-zA-Z0-9.-]+)([^>]*)>([\s\S]*?)<\/livewire:\1>/g
-  let blockMatches = raw.match(blockRegex)
+  raw = raw.replace(/<livewire:([a-zA-Z0-9.-]+)([^>]*)>([\s\S]*?)<\/livewire:\1>/g, (match) => {
+    let [, component, props, body] =
+      match.match(/<livewire:([a-zA-Z0-9.\-:.]+)([^>]*)>([\s\S]*?)<\/livewire:\1>/) || []
 
-  if (blockMatches) {
-    for (const match of blockMatches) {
-      let [, component, props, body] =
-        match.match(/<livewire:([a-zA-Z0-9.\-:.]+)([^>]*)>([\s\S]*?)<\/livewire:\1>/) || []
+    let { attrs, opts, resolvedComponent } = parseLivewireAttributes(component, props)
 
-      let { attrs, opts, resolvedComponent } = parseLivewireAttributes(component, props)
-
-      raw = raw.replace(
-        match,
-        `@livewire(${resolvedComponent}, ${attrs}, ${opts})\n${body}\n@endlivewire`
-      )
-    }
-  }
+    return `@livewire(${resolvedComponent}, ${attrs}, ${opts})\n${body}\n@endlivewire`
+  })
 
   return raw
 }
@@ -91,7 +83,7 @@ function parseLivewireAttributes(component: string, props: string) {
         }
 
         if (m) {
-          propsRemainder = propsRemainder.replace(m, '')
+          propsRemainder = propsRemainder.replace(m, () => '')
         }
       }
     }

@@ -100,11 +100,13 @@ export function escapeStringForHtml(subject: any): string {
 export function stringifyHtmlAttributes(attributes: { [key: string]: any }): string {
   return Object.entries(attributes)
     .map(([key, value]) => {
-      let escapedValue = escapeStringForHtml(value)
-      // If value is an object/array (JSON string), escape quotes for HTML attributes
-      if (typeof value === 'object' && value !== null) {
-        escapedValue = escapedValue.replace(/"/g, '&quot;')
-      }
+      // Objects/arrays are JSON: escape all of it, `&` included, or a
+      // literal "&quot;" inside the data would decode into a real quote
+      // (PHP parity: htmlspecialchars(json_encode(...)))
+      const escapedValue =
+        typeof value === 'object' && value !== null
+          ? htmlspecialchars(JSON.stringify(value))
+          : escapeStringForHtml(value)
       return `${key}="${escapedValue}"`
     })
     .join(' ')
@@ -133,22 +135,24 @@ export function insertAttributesIntoHtmlRoot(
   attributes: { [key: string]: string }
 ): string {
   const attributesFormattedForHtmlElement = stringifyHtmlAttributes(attributes)
+  if (!attributesFormattedForHtmlElement) return html
 
-  const regex = /(?:\n\s*|^\s*)<([a-zA-Z0-9\-]+)/
-  const matches = html.match(regex)
+  // The root tag, after any leading whitespace and HTML comments; then, as
+  // before, the first tag that starts a line. The insertion point is taken
+  // from the match itself: searching for the tag name again would find it
+  // inside an earlier comment or text (`<!-- div -->`).
+  const match = ROOT_TAG.exec(html) ?? LINE_TAG.exec(html)
 
-  if (!matches || matches.length === 0) {
+  if (!match) {
     throw new Error('Could not find HTML tag in HTML string.')
   }
 
-  const tagName = matches[1]
-  const lengthOfTagName = tagName.length
-  const positionOfFirstCharacterInTagName = html.indexOf(tagName)
+  const position = match.index + match[0].length
 
   return (
-    html.substring(0, positionOfFirstCharacterInTagName + lengthOfTagName) +
-    ' ' +
-    attributesFormattedForHtmlElement +
-    html.substring(positionOfFirstCharacterInTagName + lengthOfTagName)
+    html.substring(0, position) + ' ' + attributesFormattedForHtmlElement + html.substring(position)
   )
 }
+
+const ROOT_TAG = /^\s*(?:<!--[\s\S]*?-->\s*)*<[a-zA-Z0-9\-]+/
+const LINE_TAG = /(?:\n\s*|^\s*)<[a-zA-Z0-9\-]+/

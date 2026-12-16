@@ -212,7 +212,7 @@ test.group('SnapshotManager', () => {
     assert.equal((meta as any).s, 'marker')
   })
 
-  test('dehydrate swallows a throwing synth and returns the original target', async ({
+  test('dehydrate fails instead of sending the raw target when a synth throws', async ({
     assert,
   }) => {
     const { app } = await setupApp()
@@ -221,9 +221,8 @@ test.group('SnapshotManager', () => {
     const context = new ComponentContext(new FakeComponent('1', 'Test') as any)
 
     const target = new ThrowingValue(1)
-    const result = await manager.dehydrate(target, context, 'root')
 
-    assert.strictEqual(result, target)
+    await assert.rejects(() => manager.dehydrate(target, context, 'root'), 'boom')
   })
 
   test('getSynthesizers closure picks up synthesizers registered after construction', async ({

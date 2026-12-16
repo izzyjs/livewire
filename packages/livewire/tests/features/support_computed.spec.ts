@@ -44,9 +44,12 @@ test.group('Computed Decorator', (group) => {
 
     component.view = renderer
 
-    renderer.share = (data: Record<string, any>) => {
+    // share() lands on the component's view layer, not on the Edge renderer
+    const view = component.view
+    const share = view.share
+    view.share = (data: Record<string, any>) => {
       sharedData = { ...sharedData, ...data }
-      return renderer
+      return share(data)
     }
 
     return async function () {
@@ -76,9 +79,9 @@ test.group('Computed Decorator', (group) => {
     decorator.__boot(component)
 
     let shareCalled = false
-    renderer.share = () => {
+    component.view.share = () => {
       shareCalled = true
-      return renderer
+      return component.view
     }
 
     await decorator.render()
@@ -140,9 +143,11 @@ test.group('Computed Decorator', (group) => {
     decorator4.__boot($component)
     decorator5.__boot($component)
 
-    renderer.share = (data: Record<string, any>) => {
+    const view = $component.view
+    const share = view.share
+    view.share = (data: Record<string, any>) => {
       Object.assign(sharedData, data)
-      return renderer
+      return share(data)
     }
 
     await decorator1.render()
@@ -367,9 +372,11 @@ test.group('Computed Decorator - Use @computed', () => {
     component.view = renderer
 
     let sharedData: Record<string, any> = {}
-    renderer.share = (data: Record<string, any>) => {
+    const view = component.view
+    const share = view.share
+    view.share = (data: Record<string, any>) => {
       sharedData = { ...sharedData, ...data }
-      return renderer
+      return share(data)
     }
 
     const decorator = component.getDecorators()[0] as Computed

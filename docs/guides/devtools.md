@@ -42,6 +42,8 @@ Everything found so far is kept in `tmp/livewire-devtools.json`. When a problem 
 
 In development, `@livewireScripts` also loads a small panel. It shows as a button in the bottom right corner, with the number of errors and warnings; click it, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>, to open it.
 
+To make the panel taller or shorter, drag its top edge. With the edge focused, the arrow keys change the height (<kbd>Shift</kbd> for bigger steps), <kbd>Home</kbd> and <kbd>End</kbd> go to the tallest and shortest size, and a double-click goes back to the default. The browser remembers the height.
+
 - **Overview** shows the versions of AdonisJS, adonisjs-livewire, Edge, Lucid, Vite and Node, how many components and routes the app has, the result of the last `livewire:doctor` run (with a button to run it again), and which route and controller rendered this page, with the time the server took and its queries (**Server details** shows the lifecycle of each component of the page). Other packages add their own cards here.
 - **Issues** lists what the server found, live: every page you open and every update you make is checked. Show the problems of this page or of the whole app. For each one you get why it matters and how to fix it, with buttons to open the template in your editor, highlight the element on the page, and copy the issue as text to paste into a coding agent.
 - **Timeline** lists the Livewire requests this page sent, one entry per component update: component, action, time, and what the browser did with the response. Click one to see:

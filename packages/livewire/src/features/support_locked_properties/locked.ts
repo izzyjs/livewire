@@ -6,8 +6,10 @@ export default class Locked extends Decorator {
     super()
   }
 
-  async update(propertyName: string, __fullPath: string = propertyName, _newValue?: unknown) {
-    if (propertyName === this.name) {
+  async update(propertyName: string, fullPath: string = propertyName, _newValue?: unknown) {
+    // `owner.id` writes into `owner` just as much as `owner` does
+    const root = (fullPath || propertyName).split('.')[0]
+    if (propertyName === this.name || root === this.name) {
       throw new CannotUpdateLockedPropertyException(this.name)
     }
   }

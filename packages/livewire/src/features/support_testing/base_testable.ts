@@ -17,6 +17,7 @@ import { type MakesAssertions } from './makes_assertions.js'
 import { type TestsValidation } from '../support_validation/tests_validation.js'
 import { type TestsRedirects } from '../support_redirects/tests_redirects.js'
 import edge from 'edge.js'
+import { renderTemplate } from '../../request_handler.js'
 import { type TestsEvents } from '../support_events/tests_events.js'
 import { type TestsJs } from '../support_js_evaluation/tests_js.js'
 
@@ -468,11 +469,8 @@ export class BaseTestable extends Macroable {
     component: Component,
     componentContext: ComponentContext
   ): Promise<void> {
-    let html = await component.render()
-
-    // Process the HTML through Edge to compile directives like @if, @foreach, etc.
-    // This mirrors PHP Livewire where Blade compiles the template
-    html = await component.view.renderRaw(html, this.#getComponentState(component))
+    // Same rule as a real request: Edge output is never compiled again
+    let html = await renderTemplate(component, '', this.#getComponentState(component))
 
     // Production builds a fresh ComponentContext per request, so `effects` always
     // starts empty before dehydrate runs. BaseTestable reuses one #componentContext
