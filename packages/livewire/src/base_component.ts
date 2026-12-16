@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { store } from './store.js'
+import { componentTemplateData } from './utils/component_data.js'
 import { type Edge } from 'edge.js'
 import { type ApplicationService, type HttpRouterService } from '@adonisjs/core/types'
 
@@ -8,7 +9,8 @@ export class BaseComponent {
   #id!: string
   #name!: string
   #viewPath!: string
-  #view!: ReturnType<Edge['createRenderer']>
+  #viewProxy: ReturnType<Edge['createRenderer']> | null = null
+  #shared: Record<string, any> = {}
   #viewData: Record<string, any> = {}
   #router!: HttpRouterService
   #edgeRenders = 0
@@ -71,40 +73,60 @@ export class BaseComponent {
   }
 
   get view(): ReturnType<Edge['createRenderer']> {
-    if (!this.#view) {
+    if (!this.#viewProxy) {
       throw new Error(`View renderer not initialized for component: ${this.#name}`)
     }
 
-    return {
-      share: (data: Record<string, any>) => {
-        return this.#view.share(data)
-      },
-
-      render: async (templatePath: string, state?: Record<string, any>) => {
-        this.#edgeRenders++
-        this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
-        return await this.#view.render(templatePath, state)
-      },
-      renderSync: (templatePath: string, state?: Record<string, any>) => {
-        this.#edgeRenders++
-        this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
-        return this.#view.renderSync(templatePath, state)
-      },
-      renderRaw: async (contents: string, state?: Record<string, any>, templatePath?: string) => {
-        this.#edgeRenders++
-        this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
-        return await this.#view.renderRaw(contents, state, templatePath)
-      },
-      renderRawSync: (contents: string, state?: Record<string, any>, templatePath?: string) => {
-        this.#edgeRenders++
-        this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
-        return this.#view.renderRawSync(contents, state, templatePath)
-      },
-    } as unknown as ReturnType<Edge['createRenderer']>
+    return this.#viewProxy
   }
 
+  /**
+   * The component's view: an Edge renderer whose templates also see the
+   * component's current properties and methods.
+   *
+   * Layering, lowest to highest: the request's shared locals (in the cloned
+   * renderer), the component's data, whatever features/users `share()`d on
+   * this view, then the state passed to the render call. Everything above
+   * the request locals is a shallow, render-time merge: the component's
+   * state is never deep-copied into the renderer.
+   */
   set view(renderer: ReturnType<Edge['createRenderer']>) {
-    this.#view = renderer
+    this.#shared = {}
+
+    const state = (extra?: Record<string, any>) => ({
+      ...componentTemplateData(this),
+      ...this.#shared,
+      ...extra,
+    })
+    const track = (extra?: Record<string, any>) => {
+      this.#edgeRenders++
+      if (extra) this.#viewData = { ...this.#viewData, ...extra }
+    }
+
+    const proxy = {
+      share: (data: Record<string, any>) => {
+        Object.assign(this.#shared, data)
+        return proxy
+      },
+      render: async (templatePath: string, extra?: Record<string, any>) => {
+        track(extra)
+        return await renderer.render(templatePath, state(extra))
+      },
+      renderSync: (templatePath: string, extra?: Record<string, any>) => {
+        track(extra)
+        return renderer.renderSync(templatePath, state(extra))
+      },
+      renderRaw: async (contents: string, extra?: Record<string, any>, templatePath?: string) => {
+        track(extra)
+        return await renderer.renderRaw(contents, state(extra), templatePath)
+      },
+      renderRawSync: (contents: string, extra?: Record<string, any>, templatePath?: string) => {
+        track(extra)
+        return renderer.renderRawSync(contents, state(extra), templatePath)
+      },
+    }
+
+    this.#viewProxy = proxy as unknown as ReturnType<Edge['createRenderer']>
   }
 
   get viewData(): Record<string, any> {

@@ -17,7 +17,18 @@ import type {
 } from './types.js'
 import ComponentContext from './component_context.js'
 import string from '@adonisjs/core/helpers/string'
-import { isSyntheticTuple } from './utils/synthetic.js'
+import {
+  assertSafePath,
+  assignClientObject,
+  clientCallableMethods,
+  isClientWritableProperty,
+  UnsafeClientInputException,
+} from './utils/client_input.js'
+import { Component as ComponentClass } from './component.js'
+import { Form } from './form.js'
+import Json from './features/support_json/json.js'
+import Locked from './features/support_locked_properties/locked.js'
+import { CannotUpdateLockedPropertyException } from './features/support_locked_properties/cannot_update_locked_property_exception.js'
 import { ucfirst } from './utils/string.js'
 import { DataStore, livewireContext, store } from './store.js'
 import { insertAttributesIntoHtmlRoot } from './utils/html.js'
@@ -65,12 +76,27 @@ export class RequestHandler {
     private setOrUpdateComponentView: (component: Component, ctx?: HttpContext) => void
   ) {}
 
+  #eventBus: EventBus | null = null
+
+  /**
+   * The EventBus singleton, resolved once instead of on every trigger (a
+   * request fires dozens). Only cached once the container actually has the
+   * binding, so an app that registers it late still gets the real one.
+   */
+  protected async eventBus(): Promise<EventBus> {
+    if (this.#eventBus) return this.#eventBus
+
+    const eventBus = await this.app.container.make(EventBus)
+    if (this.app.container.hasBinding(EventBus)) this.#eventBus = eventBus
+    return eventBus
+  }
+
   async trigger(event: string, component: Component, ...params: any[]) {
     debug('trigger: event=%s component=%s', event, component.getName())
     const context = getLivewireContext()
     if (!context) return []
 
-    const eventBus = await this.app.container.make(EventBus)
+    const eventBus = await this.eventBus()
     await eventBus.trigger(event, component, ...params)
 
     const { features } = context
@@ -89,43 +115,25 @@ export class RequestHandler {
   }
 
   /**
-   * Get public methods from a component (excluding internal ones)
-   * PHP parity: getPublicMethods
+   * Methods the browser may call on this component.
+   * PHP parity: getPublicMethodsDefinedBySubClass + magic actions.
    */
-  protected getPublicMethods(component: Component): string[] {
-    const methods: string[] = []
-    let prototype = Object.getPrototypeOf(component)
+  protected getPublicMethods(component: Component): ReadonlySet<string> {
+    return clientCallableMethods(component, ComponentClass.prototype)
+  }
 
-    while (prototype && prototype !== Object.prototype) {
-      const props = Object.getOwnPropertyNames(prototype)
-
-      for (const prop of props) {
-        if (prop === 'constructor') continue
-        if (prop === 'render') continue
-        if (prop.startsWith('_')) continue
-
-        const descriptor = Object.getOwnPropertyDescriptor(prototype, prop)
-        if (descriptor && typeof descriptor.value === 'function') {
-          methods.push(prop)
-        }
+  /**
+   * `@locked` properties refuse every client write: direct updates, nested
+   * paths (`owner.id`), `$set`, `$toggle` and `$sync`. Checked before the
+   * value is assigned, so a refused write leaves no trace on the component.
+   */
+  protected assertNotLocked(component: Component, property: string) {
+    const decorators = (component as any).getDecorators?.() ?? []
+    for (const decorator of decorators) {
+      if (decorator instanceof Locked && decorator.name === property) {
+        throw new CannotUpdateLockedPropertyException(property)
       }
-
-      prototype = Object.getPrototypeOf(prototype)
     }
-
-    // Add internal dispatch methods
-    methods.push('__dispatch')
-    methods.push('__lazyLoad')
-    methods.push('$refresh')
-    methods.push('$commit')
-    methods.push('$set')
-    methods.push('$sync')
-    methods.push('_startUpload')
-    methods.push('_finishUpload')
-    methods.push('_uploadErrored')
-    methods.push('_removeUpload')
-
-    return methods
   }
 
   /**
@@ -188,21 +196,32 @@ export class RequestHandler {
     data: Record<string, any>,
     context: ComponentContext
   ) {
-    for (const key in updates) {
-      if (['view'].includes(key)) continue
+    for (const key of Object.keys(updates)) {
+      const segments = key.split('.')
+      const property = segments[0]
 
-      let segments = key.split('.')
-      let property = segments[0]
-      if (!(property in component)) return
+      assertSafePath(key, segments)
 
-      let child = updates[key]
-
-      if (isSyntheticTuple(data[property])) {
-        child = await this.snapshotManager.hydrate(updates[key], context, key)
+      if (!isClientWritableProperty(component, property)) {
+        // Framework plumbing (`viewPath`, `ctx`, methods...) is never
+        // writable; a key the component simply doesn't have is skipped
+        // without dropping the updates that come after it.
+        if (property in component) {
+          throw new UnsafeClientInputException(
+            `Livewire: property [${property}] cannot be updated from the browser`
+          )
+        }
+        debug('updateProperties: skipping unknown property %s', property)
+        continue
       }
 
-      if (Array.isArray(data[property]) && segments.length === 2 && child === '__rm__') {
-        component[property].splice(segments[1], 1)
+      this.assertNotLocked(component, property)
+
+      let child = await this.snapshotManager.hydrateForUpdate(data, segments, updates[key], context)
+
+      if (Array.isArray(component[property]) && segments.length === 2 && child === '__rm__') {
+        const index = Number(segments[1])
+        if (Number.isInteger(index) && index >= 0) component[property].splice(index, 1)
         continue
       }
 
@@ -228,23 +247,20 @@ export class RequestHandler {
         )
       } else {
         const currentValue = component[property]
-        const isForm =
-          currentValue &&
-          typeof currentValue === 'object' &&
-          currentValue.constructor.name.includes('Form')
 
-        if (isForm) {
+        if (currentValue instanceof Form) {
           if (child && typeof child === 'object') {
-            for (const [childKey, childValue] of Object.entries(child)) {
-              currentValue[childKey] = childValue
-            }
+            assignClientObject(currentValue, child)
           }
         } else {
           component[property] = child
         }
       }
 
-      await this.trigger('update', component, key, key, child)
+      const finish = await this.trigger('update', component, key, key, child)
+      for (const callback of finish) {
+        if (typeof callback === 'function') await callback()
+      }
 
       if (typeof component['updated'] === 'function') {
         await component['updated'](property, child)
@@ -402,17 +418,16 @@ export class RequestHandler {
       let params = call['params']
       debug('callMethods: executing method=%s with params=%O', method, params)
 
-      // PHP parity: validate method is public and callable
-      if (!publicMethods.includes(method) && !method.startsWith('__')) {
+      // PHP parity: only methods declared by the component class (plus the
+      // magic actions) are callable; framework internals never are.
+      if (typeof method !== 'string' || !publicMethods.has(method)) {
         throw new Error(
           `Method \`${method}\` does not exist or is not callable on component ${component.getName()}`
         )
       }
 
       const decorators = (component as any).getDecorators?.() || []
-      const isJsonAction = decorators.some(
-        (d: any) => d.constructor?.name === 'Json' && d.name === method
-      )
+      const isJsonAction = decorators.some((d: any) => d instanceof Json && d.name === method)
 
       try {
         let earlyReturnCalled = false
@@ -444,9 +459,9 @@ export class RequestHandler {
         }
 
         if (method === '__dispatch') {
-          const features = getLivewireContext()!.features
-          let result = await features[1].callCall('__dispatch', params, returnEarly)
-          returns.push(result)
+          // SupportEvents already ran the listener from the "call" hook
+          // above; running it again here fired every listener twice.
+          returns.push(null)
           returnsMeta.push(null)
         } else if (method === '__lazyLoad') {
           // Handled by SupportLazyLoading via trigger('call', ...) above
@@ -465,10 +480,12 @@ export class RequestHandler {
         } else if (['$set', '$toggle'].includes(method)) {
           // $set(property, value) - sets a property value
           // $toggle(property) - toggles a boolean property value
+          // Same rules as `updates`: writable state only, `@locked`
+          // respected, updating/updated hooks fired.
           const [property, value] = params
-          if (property in component) {
-            //@ts-ignore
-            component[property] = method === '$toggle' ? !component[property] : value
+          const next = method === '$toggle' ? !component[String(property).split('.')[0]] : value
+          if (typeof property === 'string') {
+            await this.updateProperties(component, { [property]: next }, {}, context)
           }
           returns.push(null)
           returnsMeta.push(null)
@@ -476,7 +493,9 @@ export class RequestHandler {
           // $sync(property, value) - like $set, but also fires the
           // updating/updated lifecycle hooks (PHP parity: MagicActions::$sync)
           const [property, value] = params
-          await this.updateProperties(component, { [property]: value }, {}, context)
+          if (typeof property === 'string') {
+            await this.updateProperties(component, { [property]: value }, {}, context)
+          }
           returns.push(null)
           returnsMeta.push(null)
         } else if (typeof (component as any)[method] === 'function') {
@@ -574,7 +593,7 @@ export class RequestHandler {
 
     const parent = getLivewireContext()?.context?.component ?? null
 
-    const eventBus = await this.app.container.make(EventBus)
+    const eventBus = await this.eventBus()
     const hijack: { hijacked: boolean; html: string | null } = { hijacked: false, html: null }
     await eventBus.trigger('pre-mount', name, params, options.key ?? null, parent, hijack, slots)
 
@@ -684,38 +703,36 @@ export class RequestHandler {
       let snapshot = await this.snapshotManager.snapshot(component, context)
       clock?.lap('dehydrate')
 
+      // Every root attribute in one pass over the HTML (each pass copies the
+      // whole string). Listed in the order the separate insertions used to
+      // leave them in: each one went right after the tag name, so the last
+      // inserted came first.
+      const forwarded: Array<[string, string]> = []
       for (const key of Object.keys(params)) {
         if (key.startsWith('@')) {
-          let value = params[key]
-          let fullEvent = string.dashCase(key.replace('@', ''))
-          let attributeKey = 'x-on:' + fullEvent
-          let attributeValue = `$wire.$parent.${value}`
-
-          html = insertAttributesIntoHtmlRoot(html, {
-            [attributeKey]: attributeValue,
-          })
+          const fullEvent = string.dashCase(key.replace('@', ''))
+          forwarded.push(['x-on:' + fullEvent, `$wire.$parent.${params[key]}`])
         } else if (key.startsWith('wire:')) {
-          let value = params[key]
-          let attributeKey = key
-          let attributeValue = value
-
-          html = insertAttributesIntoHtmlRoot(html, {
-            [attributeKey]: attributeValue,
-          })
+          forwarded.push([key, params[key]])
         }
       }
 
-      let binding = s.get('bindings')[0]
-      if (binding) {
-        html = insertAttributesIntoHtmlRoot(html, {
-          'x-modelable': `$wire.${binding.inner}`,
-        })
-      }
-
-      html = insertAttributesIntoHtmlRoot(html, {
+      const rootAttributes: Record<string, any> = {
         'wire:snapshot': JSON.stringify(snapshot),
         'wire:effects': JSON.stringify(context.effects),
-      })
+      }
+
+      const binding = s.get('bindings')[0]
+      if (binding) {
+        rootAttributes['x-modelable'] = `$wire.${binding.inner}`
+      }
+
+      for (let index = forwarded.length - 1; index >= 0; index--) {
+        const [attribute, value] = forwarded[index]
+        if (!(attribute in rootAttributes)) rootAttributes[attribute] = value
+      }
+
+      html = insertAttributesIntoHtmlRoot(html, rootAttributes)
 
       const mountFinish = await eventBus.trigger(
         'mount',

@@ -8,6 +8,33 @@ import debug from './debug.js'
 import type { ComponentSnapshot } from './types.js'
 import { isSyntheticTuple } from './utils/synthetic.js'
 
+function isScalar(value: any): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  )
+}
+
+function isPlainObject(value: any): value is Record<string, any> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+const warnedUnsupported = new Set<string>()
+
+function warnUnsupportedOnce(target: any) {
+  const name = target?.constructor?.name ?? typeof target
+  if (warnedUnsupported.has(name)) return
+  warnedUnsupported.add(name)
+  console.warn(
+    `Livewire: no synthesizer for property type [${name}]; it is sent as plain JSON and comes back as a plain object.`
+  )
+}
+
 /**
  * Owns synthesizer lookup, the dehydrate/hydrate value pipeline, and
  * snapshot assembly for `Livewire`. Extracted from the `Livewire` god
@@ -65,36 +92,55 @@ export class SnapshotManager {
     return null
   }
 
-  async dehydrate(target: any, context: ComponentContext, path: string) {
-    debug('dehydrating property at path %s', path)
-    const isPrimitive = (v: any) =>
-      v === null ||
-      ['string', 'number', 'boolean', 'undefined'].includes(typeof v) ||
-      (typeof target === 'object' && target.constructor.name === 'Object')
-
-    if (isPrimitive(target)) {
+  async dehydrate(target: any, context: ComponentContext, path: string): Promise<any> {
+    if (isScalar(target)) {
       return target
     }
 
-    if (Array.isArray(target) && target.every(isPrimitive)) {
+    if (Array.isArray(target) && target.every(isScalar)) {
       return target
     }
 
-    try {
-      const synth = this.propertySynth(target, context, path)
+    // Plain objects travel as they are, but their children still go
+    // through the synthesizers: a Date or a model inside `{ ... }` must not
+    // be sent raw. Copy-on-write, so the component's own object is never
+    // touched and the common all-plain case allocates nothing.
+    if (isPlainObject(target)) {
+      let out: Record<string, any> | null = null
+      for (const key of Object.keys(target)) {
+        const child = target[key]
+        if (isScalar(child)) continue
+        const value = await this.dehydrate(child, context, `${path}.${key}`)
+        if (value !== child) {
+          out ??= { ...target }
+          out[key] = value
+        }
+      }
+      return out ?? target
+    }
 
-      const [data, meta] = await synth.dehydrate(target, async (name: string, child: any) => {
-        return await this.dehydrate(child, context, `${path}.${name}`)
-      })
+    const synth = this.tryGetSynthesizerByTarget(target, context, path)
 
-      //@ts-ignore
-      meta['s'] = synth.getKey()
-
-      return [data, meta]
-    } catch (error) {
-      console.error(error)
+    if (!synth) {
+      // A class instance no synthesizer knows. Kept for compatibility (it
+      // is sent as its JSON form), but never logged with its contents.
+      warnUnsupportedOnce(target)
       return target
     }
+
+    debug('dehydrating property at path %s with %s', path, synth.getKey())
+
+    // A synthesizer that fails must fail the request: falling back to the
+    // raw target would put the whole object (every model column, every
+    // private field) into the HTML.
+    const [data, meta] = await synth.dehydrate(target, async (name: string, child: any) => {
+      return await this.dehydrate(child, context, `${path}.${name}`)
+    })
+
+    //@ts-ignore
+    meta['s'] = synth.getKey()
+
+    return [data, meta]
   }
 
   async dehydrateProperties(component: Component, context: ComponentContext) {
@@ -133,8 +179,14 @@ export class SnapshotManager {
   }
 
   async hydrate(data: any, context: ComponentContext, path: string) {
-    debug('hydrating property at path %s', path)
     if (!isSyntheticTuple(data)) {
+      // Synthesized values nested in a plain object (see dehydrate)
+      if (isPlainObject(data)) {
+        for (const key of Object.keys(data)) {
+          if (key === '__proto__' || isScalar(data[key])) continue
+          data[key] = await this.hydrate(data[key], context, `${path}.${key}`)
+        }
+      }
       return data
     }
 
@@ -150,6 +202,47 @@ export class SnapshotManager {
     return await synth.hydrate(value, meta, async (name: string, child: any) => {
       return await this.hydrate(child, context, `${path}.${name}`)
     })
+  }
+
+  /**
+   * The synthesizer metadata the *signed* snapshot holds for `segments`, or
+   * null when that path is plain data. PHP parity: getMetaForPath.
+   */
+  metaForPath(data: Record<string, any>, segments: string[]): Record<string, any> | null {
+    if (!Object.prototype.hasOwnProperty.call(data, segments[0])) return null
+
+    let node = data[segments[0]]
+    for (let i = 1; i < segments.length; i++) {
+      if (isSyntheticTuple(node)) node = node[0]
+      if (node === null || typeof node !== 'object') return null
+      if (!Object.prototype.hasOwnProperty.call(node, segments[i])) return null
+      node = node[segments[i]]
+    }
+
+    return isSyntheticTuple(node) ? node[1] : null
+  }
+
+  /**
+   * Turns a value the browser sent in `updates` into a server value.
+   *
+   * Which synthesizer runs, and with what metadata (model class, primary
+   * key, form class...), comes only from the checksummed snapshot. A
+   * `[value, { s: ... }]` tuple *inside* the client value is treated as
+   * plain data: honouring it would let a request pick any synthesizer and
+   * any model row (`{ s: 'mdl', model: 'User', key: 1 }`).
+   */
+  async hydrateForUpdate(
+    data: Record<string, any>,
+    segments: string[],
+    value: any,
+    context: ComponentContext
+  ) {
+    const path = segments.join('.')
+    const meta = this.metaForPath(data, segments)
+    if (!meta) return value
+
+    const synth = this.propertySynth(meta['s'], context, path)
+    return await synth.hydrate(value, meta, async (_name: string, child: any) => child)
   }
 
   async hydrateProperties(
@@ -200,7 +293,7 @@ export class SnapshotManager {
         scripts: [],
         assets: [],
         errors: {} as Record<string, string[]>,
-        locale: 'en',
+        locale: (component.ctx as any)?.i18n?.locale ?? 'en',
         ...context.memo,
       },
     }

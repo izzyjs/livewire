@@ -15,15 +15,19 @@ export class SupportEvents extends ComponentHook {
         .get('listeners')
         .find((l) => l.name === name)
 
-      if (ev) {
+      if (ev && typeof this.component[ev.event] === 'function') {
         await this.component[ev.event](args)
       }
 
-      let ev2 = this.component.getListeners()[name]
+      const listeners = this.component.getListeners()
+      // `name` comes from the browser: only an own key of the listener map
+      // counts, never something inherited like `constructor`
+      if (!Object.prototype.hasOwnProperty.call(listeners, name)) return
 
-      if (!ev2) return
+      const ev2 = listeners[name]
+      if (typeof this.component[ev2] !== 'function') return
 
-      await this[ev2](args)
+      await this.component[ev2](args)
     }
   }
 

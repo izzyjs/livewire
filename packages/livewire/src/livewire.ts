@@ -27,6 +27,7 @@ import { SupportStyles } from './features/support_styles/support_styles.js'
 import { HttpContextFactory } from '@adonisjs/http-server/factories'
 import { insertAttributesIntoHtmlRoot as insertAttributesIntoHtml } from './utils/html.js'
 import { ModelSynth } from './synthesizers/model.js'
+import { componentTemplateData } from './utils/component_data.js'
 
 export default class Livewire {
   app: ApplicationService
@@ -372,74 +373,7 @@ export default class Livewire {
   }
 
   static generateComponentData(component: Component) {
-    let data: Record<string, any> = {}
-    let prototype = Object.getPrototypeOf(component)
-
-    while (prototype && prototype !== Object.prototype) {
-      const props = Object.getOwnPropertyNames(prototype)
-
-      for (const prop of props) {
-        // Properties starting with # are automatically excluded by runtime
-        // Only exclude methods that start with __ (like __dispatch, __lazyLoad)
-        if (
-          [
-            'constructor',
-            'render',
-            'ctx',
-            'view',
-            'setId',
-            'setName',
-            'addDecorator',
-            'redirect',
-            'setViewPath',
-            'dispatch',
-            'getListeners',
-            'skipRender',
-            'skipMount',
-            'skipHydrate',
-            'js',
-            'getDecorators',
-            'app',
-          ].includes(prop)
-        ) {
-          continue
-        }
-
-        const descriptor = Object.getOwnPropertyDescriptor(prototype, prop)
-
-        if (descriptor && (descriptor.get || descriptor.set)) {
-          data = Object.assign(data, {
-            get [prop]() {
-              return component[prop]
-            },
-          })
-        } else if (typeof component[prop] === 'function') {
-          data[prop] = component[prop].bind(component)
-        } else {
-          data[prop] = component[prop]
-        }
-      }
-
-      prototype = Object.getPrototypeOf(prototype)
-    }
-
-    for (const key of Object.keys(component)) {
-      // Properties starting with # are automatically excluded by runtime
-      // Only exclude methods that start with __ (like __dispatch, __lazyLoad)
-      if (key.startsWith('__') && typeof component[key] === 'function') {
-        continue
-      }
-
-      if (['app', 'ctx'].includes(key)) continue
-
-      // if ([].includes(key)) {
-      //   continue
-      // }
-
-      data[key] = component[key]
-    }
-
-    return data
+    return componentTemplateData(component)
   }
 
   async mount(
@@ -499,7 +433,10 @@ export default class Livewire {
       )
       renderer.share(Livewire.extractRequestViewLocals(context))
     }
-    renderer.share(Livewire.generateComponentData(component))
+
+    // The component's own data is added at render time (see the `view`
+    // setter in BaseComponent), shallowly and always current: no deep copy
+    // of its state here.
 
     component.view = renderer
   }

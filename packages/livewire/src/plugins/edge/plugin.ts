@@ -20,6 +20,7 @@ import type Livewire from '../../livewire.js'
 import debug from '../../debug.js'
 import { getLivewireContext } from '../../store.js'
 import Computed from '../../features/support_computed/computed.js'
+import { enableRawCompileCache } from './raw_cache.js'
 
 // Resolves to `build/src/plugins/edge` at runtime (this file compiles
 // there) — `../../../resources/views` walks back up to `build/resources/views`,
@@ -80,6 +81,9 @@ export const edgePluginLivewire = (
      * — kept separate from the consuming app's own `resources/views`.
      */
     edge.mount('livewire', bundledViewsPath)
+
+    // Inline component templates (`renderRaw`) compile once, not per render
+    enableRawCompileCache(edge as any)
 
     /**
      * Register the `livewire` global used by the `@livewire` tag

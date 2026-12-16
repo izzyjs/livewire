@@ -8,11 +8,14 @@ export class ArraySynth extends Synth {
   }
 
   async dehydrate(target: any, dehydrateChild: any) {
-    for (const key in target) {
-      target[key] = await dehydrateChild(key, target[key])
+    // A copy: dehydrating must not swap the component's own items for
+    // `[value, meta]` tuples
+    const out = new Array(target.length)
+    for (const [index, item] of target.entries()) {
+      out[index] = await dehydrateChild(String(index), item)
     }
 
-    return [target, {}]
+    return [out, {}]
   }
 
   async hydrate(value: any, _meta: any, hydrateChild: any) {
