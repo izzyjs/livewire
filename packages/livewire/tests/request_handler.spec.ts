@@ -490,9 +490,11 @@ test.group('RequestHandler', () => {
     const ctx = new HttpContextFactory().create()
     const component = new TestComponent({ ctx, app, router: {} as any, id: 'comp-2', name: 'test' })
 
-    // Mock the view for the component
+    // Mock the view for the component. TestComponent.render() returns
+    // template source, which render() compiles once through renderRaw.
     const mockRenderer = {
       share: () => {},
+      renderRaw: async (contents: string) => contents,
     }
     component.view = mockRenderer as any
 

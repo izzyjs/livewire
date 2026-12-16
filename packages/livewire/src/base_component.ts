@@ -11,11 +11,23 @@ export class BaseComponent {
   #view!: ReturnType<Edge['createRenderer']>
   #viewData: Record<string, any> = {}
   #router!: HttpRouterService
+  #edgeRenders = 0
 
   declare bindings: any
 
   declare app: ApplicationService
   declare ctx: HttpContext
+
+  /**
+   * How many times this component asked Edge to render something. The
+   * request handler compares it around `render()` to know whether the
+   * returned string is finished HTML (Edge ran) or template source that
+   * still has to be compiled.
+   * @internal
+   */
+  __edgeRenders(): number {
+    return this.#edgeRenders
+  }
 
   /**
    * Internal method to set router - not exposed to end users
@@ -69,18 +81,22 @@ export class BaseComponent {
       },
 
       render: async (templatePath: string, state?: Record<string, any>) => {
+        this.#edgeRenders++
         this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
         return await this.#view.render(templatePath, state)
       },
       renderSync: (templatePath: string, state?: Record<string, any>) => {
+        this.#edgeRenders++
         this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
         return this.#view.renderSync(templatePath, state)
       },
       renderRaw: async (contents: string, state?: Record<string, any>, templatePath?: string) => {
+        this.#edgeRenders++
         this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
         return await this.#view.renderRaw(contents, state, templatePath)
       },
       renderRawSync: (contents: string, state?: Record<string, any>, templatePath?: string) => {
+        this.#edgeRenders++
         this.#viewData = Object.assign({}, this.#viewData || {}, state || {})
         return this.#view.renderRawSync(contents, state, templatePath)
       },

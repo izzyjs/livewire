@@ -33,6 +33,27 @@ import { lifecycle, PhaseClock } from './devtools/lifecycle.js'
  * object to give this cluster of responsibilities its own file and direct
  * test coverage. See the design doc for the full rationale.
  */
+/**
+ * Runs `component.render()` and returns HTML, compiling through Edge exactly
+ * once.
+ *
+ * `render()` usually returns HTML that Edge already produced
+ * (`this.view.render(...)` / `this.view.renderRaw(...)`); that output must
+ * not be compiled again, or `{{ }}` that reached it through the component's
+ * data (text typed by a user) would run on the server. Only a `render()`
+ * that returned template source without calling the view is compiled here.
+ */
+export async function renderTemplate(
+  component: Component,
+  defaultValue?: string,
+  state?: Record<string, any>
+): Promise<string> {
+  const before = component.__edgeRenders()
+  const output = (await component.render()) || defaultValue || '<div></div>'
+  if (component.__edgeRenders() !== before) return output
+  return await component.view.renderRaw(output, state)
+}
+
 export class RequestHandler {
   constructor(
     private app: ApplicationService,
@@ -274,7 +295,7 @@ export class RequestHandler {
     }
 
     let finish = (await this.trigger('render', component, component.view, [])) as any
-    let html = (await component.render()) || defaultValue || '<div></div>'
+    let html = await renderTemplate(component, defaultValue)
 
     html = insertAttributesIntoHtmlRoot(html, {
       'wire:id': component.getId(),
@@ -637,10 +658,11 @@ export class RequestHandler {
 
       // pickup newely added props, like ts declared props
       this.setOrUpdateComponentView(component, ctx)
-      ;(await this.trigger('render', component, component.view, [])) as any
 
-      let content = (await this.render(component, '<div></div>')) || '<div></div>'
-      let html = await component.view.renderRaw(content)
+      // render() returns finished HTML and fires the "render" hooks: the
+      // output is never compiled again (see renderTemplate), and the hooks
+      // run exactly once.
+      let html = (await this.render(component, '<div></div>')) || '<div></div>'
       clock?.lap('render')
 
       // Let dehydrate hooks (e.g. SupportStyles) see/modify the rendered
@@ -771,8 +793,8 @@ export class RequestHandler {
         new Set(calls.filter((c) => c.metadata?.island).map((c) => c.metadata!.island!.name))
       )
 
+      // Finished HTML, never compiled again: see renderTemplate
       let html = await this.render(component)
-      html = await component.view.renderRaw(html || '')
 
       // Rendering still runs the whole template (the `island()` helper's
       // side effect — recording into the store — only happens during a
