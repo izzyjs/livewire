@@ -90,6 +90,71 @@
       JSON.stringify({ open: state.open, tab: state.tab, scope: state.scope })
     )
 
+  /**
+   * Panel height in pixels, dragged from the panel's top edge. Kept in
+   * localStorage so it outlives the tab, like a browser's own devtools.
+   * null means the default size from the stylesheet.
+   */
+  const HEIGHT_STORE = 'livewire-devtools:height'
+  const MIN_HEIGHT = 160
+  const maxHeight = () => Math.max(MIN_HEIGHT, window.innerHeight - 40)
+  const clampHeight = (px) => Math.round(Math.min(Math.max(px, MIN_HEIGHT), maxHeight()))
+  let panelHeight = (() => {
+    const stored = Number(localStorage.getItem(HEIGHT_STORE))
+    return Number.isFinite(stored) && stored > 0 ? stored : null
+  })()
+
+  function setPanelHeight(px, save = true) {
+    panelHeight = px === null ? null : clampHeight(px)
+    const el = view.querySelector('.panel')
+    if (el) {
+      el.style.height = panelHeight === null ? '' : `${panelHeight}px`
+      el.querySelector('.resize')?.setAttribute(
+        'aria-valuenow',
+        String(Math.round(el.getBoundingClientRect().height))
+      )
+    }
+    if (!save) return
+    if (panelHeight === null) localStorage.removeItem(HEIGHT_STORE)
+    else localStorage.setItem(HEIGHT_STORE, String(panelHeight))
+  }
+
+  function startResize(event) {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const startY = event.clientY
+    const startHeight = view.querySelector('.panel').getBoundingClientRect().height
+    document.documentElement.style.cursor = 'ns-resize'
+    document.documentElement.style.userSelect = 'none'
+    // Listen on window: a redraw can replace the handle mid-drag
+    const move = (e) => setPanelHeight(startHeight + (startY - e.clientY), false)
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      document.documentElement.style.cursor = ''
+      document.documentElement.style.userSelect = ''
+      setPanelHeight(panelHeight)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+
+  function resizeKey(event) {
+    const current = view.querySelector('.panel').getBoundingClientRect().height
+    const step = event.shiftKey ? 100 : 20
+    const next = {
+      ArrowUp: current + step,
+      ArrowDown: current - step,
+      Home: maxHeight(),
+      End: MIN_HEIGHT,
+    }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    setPanelHeight(next)
+  }
+
   const RECORDER_STORE = 'livewire-devtools:recorder'
   const REPLAY_STORE = 'livewire-devtools:replay'
   /** A recording in progress survives a reload of the same page. */
@@ -3280,7 +3345,24 @@
   function panel() {
     return h(
       'section',
-      { 'class': 'panel', 'aria-label': 'Livewire devtools' },
+      {
+        'class': 'panel',
+        'aria-label': 'Livewire devtools',
+        'style': panelHeight === null ? null : `height: ${clampHeight(panelHeight)}px`,
+      },
+      h('div', {
+        'class': 'resize',
+        'role': 'separator',
+        'aria-orientation': 'horizontal',
+        'aria-label': 'Resize devtools (drag, arrow keys; double-click resets)',
+        'aria-valuemin': MIN_HEIGHT,
+        'aria-valuemax': maxHeight(),
+        'tabindex': '0',
+        'data-key': 'resize',
+        'onpointerdown': startResize,
+        'onkeydown': resizeKey,
+        'ondblclick': () => setPanelHeight(null),
+      }),
       h(
         'header',
         {},
@@ -3389,6 +3471,12 @@
 
   window.__livewireDevtools = { mount, state, toggle, rpc, on, openTab: pickTab }
 
+  // A saved height can outgrow a smaller window: fit the panel, keep the setting
+  window.addEventListener('resize', () => {
+    const el = view.querySelector('.panel')
+    if (el && panelHeight !== null) el.style.height = `${clampHeight(panelHeight)}px`
+  })
+
   document.addEventListener('keydown', (event) => {
     if (event.altKey && event.shiftKey && event.code === 'KeyL') toggle(!state.open)
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'KeyX') {
@@ -3439,6 +3527,10 @@ svg { width: 16px; height: 16px; fill: none; stroke: #FB923C; stroke-width: 2; s
 .panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483646; height: min(440px, 60vh); display: flex;
   flex-direction: column; background: #1C1917; color: #E7E5E4; border-top: 3px solid #E8430E;
   font: 13px/1.45 system-ui, -apple-system, sans-serif; box-shadow: 0 -8px 24px rgba(0,0,0,.25); }
+.resize { position: absolute; left: 0; right: 0; top: -7px; height: 10px; z-index: 1; cursor: ns-resize; touch-action: none; outline: none; }
+.resize::after { content: ''; position: absolute; left: 50%; top: 3px; width: 36px; height: 4px; margin-left: -18px; border-radius: 999px; background: #E8430E; opacity: 0; transition: opacity .15s; }
+.resize:hover::after, .resize:focus-visible::after { opacity: 1; }
+.resize:focus-visible { box-shadow: inset 0 0 0 2px #FB923C; }
 header { height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 10px 0 14px; border-bottom: 1px solid #2E2A27; }
 .brand { display: flex; align-items: center; gap: 7px; margin-right: 12px; font-weight: 700; color: #FAFAF9; }
 .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
