@@ -9,6 +9,7 @@ import type { ComponentSnapshot } from './types.js'
 import { isSyntheticTuple } from './utils/synthetic.js'
 import { EntitySynth } from './synthesizers/entity.js'
 import { entityFor } from './features/support_entities/entity.js'
+import { sensitiveRowFields, warnSensitiveRowOnce } from './utils/leak_guard.js'
 
 function isScalar(value: any): boolean {
   return (
@@ -178,7 +179,13 @@ export class SnapshotManager {
       data[key] = component[key]
     }
 
+    const checkLeaks = !this.app.inProduction
+
     for (let key in data) {
+      if (checkLeaks && !entityFor(component, key)) {
+        const fields = sensitiveRowFields(data[key])
+        if (fields.length > 0) warnSensitiveRowOnce(component.getName(), key, fields)
+      }
       data[key] = await this.dehydrate(data[key], context, key)
     }
 

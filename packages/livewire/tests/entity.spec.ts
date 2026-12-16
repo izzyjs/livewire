@@ -9,6 +9,7 @@ import { SupportDecorators } from '../src/features/support_decorators/support_de
 import { entity } from '../src/decorators/index.js'
 import { EntityNotFoundException } from '../src/features/support_entities/entity.js'
 import { kyselyEntity, drizzleEntity } from '../src/features/support_entities/adapters.js'
+import { sensitiveRowFields, warnSensitiveRowOnce } from '../src/utils/leak_guard.js'
 import { setupApp } from './helpers.js'
 
 /**
@@ -390,5 +391,76 @@ test.group('@entity() adapters', () => {
       () => drizzleEntity({}, table, 'uuid', { eq: () => null }),
       /could not find column "uuid"/
     )
+  })
+})
+
+test.group('leak guard', () => {
+  test('reports rows with sensitive columns, not forms or rows without them', ({ assert }) => {
+    assert.deepEqual(
+      sensitiveRowFields({ id: 1, email: 'a@b.c', password_hash: 'x', rememberMeToken: 'y' }),
+      ['password_hash', 'rememberMeToken']
+    )
+    assert.deepEqual(sensitiveRowFields([{ user_id: 2, apiKey: 'k' }]), ['apiKey'])
+    // A login form has no id: not a row
+    assert.deepEqual(sensitiveRowFields({ email: 'a@b.c', password: 'x' }), [])
+    assert.deepEqual(sensitiveRowFields({ id: 1, name: 'Acme', tokenizer: 'ok' }), [])
+    assert.deepEqual(sensitiveRowFields('password'), [])
+    assert.deepEqual(sensitiveRowFields([]), [])
+  })
+
+  test('warns once per component property, naming fields but never values', ({ assert }) => {
+    const messages: string[] = []
+    warnSensitiveRowOnce('leak-once', 'user', ['password_hash'], (m) => messages.push(m))
+    warnSensitiveRowOnce('leak-once', 'user', ['password_hash'], (m) => messages.push(m))
+    assert.lengthOf(messages, 1)
+    assert.include(messages[0], '[leak-once.user]')
+    assert.include(messages[0], 'password_hash')
+    assert.include(messages[0], '@entity()')
+  })
+
+  test('a raw row in a public property is reported; an @entity() one is not', async ({
+    assert,
+    cleanup,
+  }) => {
+    const messages: string[] = []
+    const original = console.warn
+    console.warn = (message: string) => void messages.push(String(message))
+    cleanup(() => {
+      console.warn = original
+    })
+
+    class LeakyPage extends Component {
+      rawUser = { id: 7, email: 'a@b.c', password_hash: 'super-secret-hash' }
+
+      @entity({ key: (row: any) => row.id, load: async () => ({ id: 7 }) })
+      declare safeUser: any
+
+      mount() {
+        this.safeUser = { id: 7, email: 'a@b.c', password_hash: 'super-secret-hash' }
+      }
+
+      async render() {
+        return this.view.renderRaw('<div></div>')
+      }
+    }
+
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    const features = [...Livewire.FEATURES]
+    cleanup(() => {
+      Livewire.FEATURES = features
+    })
+    Livewire.FEATURES = [SupportDecorators]
+    const livewire = new LivewireFactory(app).create()
+    const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
+    const ctx = new HttpContextFactory().create()
+    Object.defineProperty(ctx, 'view', { value: edge.createRenderer(), writable: true })
+    livewire.component('leaky-page', LeakyPage)
+    await livewire.mount(ctx, 'leaky-page')
+
+    const leaks = messages.filter((m) => m.includes('database row'))
+    assert.lengthOf(leaks, 1)
+    assert.include(leaks[0], '[leaky-page.rawUser]')
+    assert.notInclude(leaks[0], 'super-secret-hash')
   })
 })
