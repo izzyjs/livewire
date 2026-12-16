@@ -101,8 +101,6 @@ export default class LivewireProvider {
     const app = await this.app.container.make('app')
     const router = await this.app.container.make('router')
 
-    this.app.container.singleton(EventBus, () => new EventBus())
-
     app.config.set('app.http.generateRequestId', true)
     app.config.set('app.http.useAsyncLocalStorage', true)
 
@@ -437,6 +435,14 @@ export default class LivewireProvider {
   async register() {
     debug('registering Livewire provider')
     const Livewire = await import('../src/livewire.js').then((m) => m.default)
+
+    /**
+     * Bound before the features' provide() below: they resolve the bus to
+     * register their listeners (nesting, slots, reactive props), and the
+     * request handler triggers events on this same instance. Bound any later,
+     * provide() got a throwaway instance and the listeners never fired.
+     */
+    this.app.container.singleton(EventBus, () => new EventBus())
 
     const FEATURES = [
       SupportDecorators,

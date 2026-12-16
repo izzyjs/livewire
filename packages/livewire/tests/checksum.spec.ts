@@ -143,4 +143,25 @@ test.group('Checksum', () => {
       checksum.verify(snapshotWithChecksum)
     })
   })
+  test('ignores memo.children, which the client rewrites from the DOM', async ({ assert }) => {
+    const checksum = new Checksum('secret-key')
+    const snapshot = {
+      data: { count: 5 },
+      memo: { id: 'p1', name: 'page', children: { chart: ['div', 'c1'] } },
+    }
+    const signed = checksum.generate(snapshot)
+
+    // The input is not modified
+    assert.deepEqual(snapshot.memo.children, { chart: ['div', 'c1'] })
+
+    const rewritten = {
+      ...snapshot,
+      memo: { ...snapshot.memo, children: { chart: ['section', 'c1'], other: ['div', 'c2'] } },
+      checksum: signed,
+    }
+    assert.doesNotThrow(() => checksum.verify(rewritten))
+
+    const renamed = { ...snapshot, memo: { ...snapshot.memo, name: 'admin' }, checksum: signed }
+    assert.throws(() => checksum.verify(renamed))
+  })
 })

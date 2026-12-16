@@ -74,7 +74,9 @@ async placeholder(params: Record<string, any> = {}) {
 }
 ```
 
-> The placeholder and the real component render should share the same root element type — if the placeholder's root is a `div`, the component's rendered root should be a `div` too, since Livewire swaps one for the other in place.
+> The placeholder and the real component render should share the same root element type — if the placeholder's root is a `div`, the component's rendered root should be a `div` too, since Livewire swaps one for the other in place. With different root tags the browser replaces the element, and the child loses its key: the next time the parent re-renders, it is mounted again and shows the placeholder.
+>
+> To keep a lazy child loaded when its parent re-renders, give it a key: `<livewire:stats :key="'stats'" />`. A child without a key is mounted again on every parent render.
 
 ### Global Placeholder Configuration
 

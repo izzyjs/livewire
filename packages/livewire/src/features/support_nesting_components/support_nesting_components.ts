@@ -2,12 +2,16 @@ import type { ApplicationService } from '@adonisjs/core/types'
 import ComponentHook from '../../component_hook.js'
 import { EventBus } from '../../event_bus.js'
 import { store } from '../../store.js'
+import { insertAttributesIntoHtmlRoot } from '../../utils/html.js'
 import type { Component } from '../../component.js'
 import type ComponentContext from '../../component_context.js'
 
 type Hijack = { hijacked: boolean; html: string | null }
 
 const REQUEST_SCOPED_STORE_KEY = Object.freeze({})
+
+/** The root opening tag (after leading whitespace/comments) already carries a wire:key. */
+const ROOT_HAS_WIRE_KEY = /^\s*(?:<!--[\s\S]*?-->\s*)*<[a-zA-Z0-9-]+\b[^>]*\swire:key=/
 
 /**
  * Tracks parent/child component relationships across a request: which child
@@ -117,10 +121,19 @@ export class SupportNestingComponents extends ComponentHook {
         parent: Component | null
       ) => {
         return async (html: string) => {
-          if (parent) {
+          // The client reads the child's key from its root element and sends it
+          // back in the parent's memo.children (see Checksum.generate).
+          if (key !== null && key !== undefined && !ROOT_HAS_WIRE_KEY.test(html)) {
+            html = insertAttributesIntoHtmlRoot(html, { 'wire:key': String(key) })
+          }
+
+          // Only keyed children are tracked: pre-mount can only match a child
+          // by its key, and mixing keyed (object) with unkeyed (array) pushes
+          // under the same parent broke the store.
+          if (parent && key !== null && key !== undefined) {
             const tagMatch = html.match(/<([a-zA-Z0-9-]*)/)
             const tag = tagMatch ? tagMatch[1] : 'div'
-            store(parent).push('children', [tag, component.getId()], key ?? undefined)
+            store(parent).push('children', [tag, component.getId()], key)
           }
           return html
         }
