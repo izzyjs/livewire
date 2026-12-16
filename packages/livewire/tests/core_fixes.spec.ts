@@ -1,4 +1,7 @@
 import { test } from '@japa/runner'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Edge } from 'edge.js'
 import { HttpContextFactory } from '@adonisjs/core/factories/http'
 import { BaseModel } from '@adonisjs/lucid/orm'
@@ -12,6 +15,7 @@ import { ModelSynth } from '../src/synthesizers/model.js'
 import { insertAttributesIntoHtmlRoot, stringifyHtmlAttributes } from '../src/utils/html.js'
 import { processLivewireComponents } from '../src/plugins/edge/processor.js'
 import { enableRawCompileCache } from '../src/plugins/edge/raw_cache.js'
+import { enableListComponentsCache } from '../src/plugins/edge/list_components_cache.js'
 import { setupApp } from './helpers.js'
 
 test.group('insertAttributesIntoHtmlRoot', () => {
@@ -222,5 +226,97 @@ test.group('component view data', () => {
     component.view.share({ title: 'shared' })
     assert.equal(await component.render(), '<ul>shared:</ul>')
     assert.equal(await component.view.renderRaw('{{ title }}', { title: 'state' }), 'state')
+  })
+})
+
+test.group('components listing cache', () => {
+  function countListings(edge: Edge) {
+    let calls = 0
+    const original = edge.loader.listComponents.bind(edge.loader)
+    edge.loader.listComponents = () => {
+      calls++
+      return original()
+    }
+    enableListComponentsCache(edge)
+    return () => calls
+  }
+
+  test('Edge lists components on every renderer even after configure({ cache: true })', ({
+    assert,
+  }) => {
+    // How AdonisJS builds the global instance: created without cache, then configured
+    const edge = Edge.create()
+    edge.configure({ cache: true })
+    let calls = 0
+    const original = edge.loader.listComponents.bind(edge.loader)
+    edge.loader.listComponents = () => {
+      calls++
+      return original()
+    }
+
+    edge.createRenderer()
+    edge.createRenderer()
+    edge.createRenderer()
+    assert.equal(calls, 3)
+  })
+
+  test('lists components once while Edge caches templates', ({ assert }) => {
+    const edge = Edge.create()
+    edge.configure({ cache: true })
+    const calls = countListings(edge)
+
+    edge.createRenderer()
+    edge.createRenderer()
+    edge.createRenderer()
+    assert.equal(calls(), 1)
+  })
+
+  test('registering, removing or mounting templates lists them again', ({ assert }) => {
+    const edge = Edge.create()
+    edge.configure({ cache: true })
+    const calls = countListings(edge)
+
+    edge.createRenderer()
+    edge.registerTemplate('components/badge', { template: '<b>{{ $slots.main() }}</b>' })
+    edge.createRenderer()
+    edge.removeTemplate('components/badge')
+    edge.createRenderer()
+    edge.mount('extra', new URL('./', import.meta.url))
+    edge.createRenderer()
+    edge.createRenderer()
+    assert.equal(calls(), 4)
+  })
+
+  test('without the template cache, components are listed on every renderer', ({ assert }) => {
+    const edge = Edge.create()
+    const calls = countListings(edge)
+
+    edge.createRenderer()
+    edge.createRenderer()
+    assert.equal(calls(), 2)
+  })
+
+  test('a disk mounted later has its components usable as tags', async ({ assert, cleanup }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lw-components-'))
+    cleanup(() => rmSync(dir, { recursive: true, force: true }))
+    mkdirSync(join(dir, 'components'))
+    writeFileSync(join(dir, 'components', 'badge.edge'), '<b>{{{ await $slots.main() }}}</b>')
+
+    const edge = Edge.create()
+    edge.configure({ cache: true })
+    enableListComponentsCache(edge)
+
+    assert.equal(await edge.createRenderer().renderRaw('@!badge()'), '@!badge()')
+    edge.mount(dir)
+    assert.equal(await edge.createRenderer().renderRaw('@!badge()'), '<b></b>')
+  })
+
+  test('installing twice wraps the loader once', ({ assert }) => {
+    const edge = Edge.create()
+    edge.configure({ cache: true })
+    enableListComponentsCache(edge)
+    const wrapped = edge.loader.listComponents
+    enableListComponentsCache(edge)
+    assert.strictEqual(edge.loader.listComponents, wrapped)
   })
 })
