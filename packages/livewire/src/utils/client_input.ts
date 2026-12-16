@@ -6,6 +6,7 @@
  */
 
 import { isFormProperty } from '../features/support_form_objects/form_decorator.js'
+import { isEntityProperty } from '../features/support_entities/entity.js'
 
 /**
  * Path segments that reach an object's prototype. Writing through any of
@@ -85,6 +86,8 @@ export function isClientWritableProperty(component: object, name: string): boole
   if (typeof name !== 'string' || name.length === 0) return false
   if (name.startsWith('__') || isPrototypeSegment(name)) return false
   if (RESERVED_PROPERTIES.has(name)) return false
+  // A record is reloaded from its signed key; the browser never writes it
+  if (isEntityProperty(component, name)) return false
   // `@form()` declares its property as an accessor on the class prototype,
   // so it is component state without being an own property.
   if (isFormProperty(component, name)) return true

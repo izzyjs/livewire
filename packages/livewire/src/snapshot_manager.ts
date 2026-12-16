@@ -7,6 +7,8 @@ import { type Synth } from '../index.js'
 import debug from './debug.js'
 import type { ComponentSnapshot } from './types.js'
 import { isSyntheticTuple } from './utils/synthetic.js'
+import { EntitySynth } from './synthesizers/entity.js'
+import { entityFor } from './features/support_entities/entity.js'
 
 function isScalar(value: any): boolean {
   return (
@@ -56,6 +58,11 @@ export class SnapshotManager {
       }
     }
 
+    // Built in: `@entity()` properties work without registering anything
+    if (key === EntitySynth.key) {
+      return new EntitySynth(context, path, this.app)
+    }
+
     throw new Error('No synthesizer found for key: "' + key + '"')
   }
 
@@ -95,6 +102,14 @@ export class SnapshotManager {
   async dehydrate(target: any, context: ComponentContext, path: string): Promise<any> {
     if (isScalar(target)) {
       return target
+    }
+
+    // `@entity()` properties: the declaration picks the synthesizer, since a
+    // Kysely or Drizzle row is a plain object with nothing to match on.
+    if (!path.includes('.') && entityFor(context.component, path)) {
+      const synth = new EntitySynth(context, path, this.app)
+      const [data, meta] = await synth.dehydrate(target)
+      return [data, { ...meta, s: EntitySynth.key }]
     }
 
     if (Array.isArray(target) && target.every(isScalar)) {
