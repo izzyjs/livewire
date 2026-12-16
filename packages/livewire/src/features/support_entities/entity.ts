@@ -40,6 +40,8 @@ type EntityHost = { [ENTITIES]?: Map<string, EntityDefinition> }
  *   declare company: Company
  * }
  * ```
+ *
+ * @experimental The API may change in a minor release.
  */
 export function entity<Row, Key>(definition: EntityDefinition<Row, Key>) {
   return function (target: object, propertyKey: string) {

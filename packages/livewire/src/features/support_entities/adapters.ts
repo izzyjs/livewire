@@ -11,6 +11,8 @@ import type { EntityDefinition } from './entity.js'
  *
  * Loads with `selectFrom(table).selectAll().where(keyColumn, '=', key)`, and
  * arrays with a single `where(keyColumn, 'in', keys)`.
+ *
+ * @experimental The API may change in a minor release.
  */
 export function kyselyEntity<Row = any>(
   db: any,
@@ -30,6 +32,8 @@ export function kyselyEntity<Row = any>(
  * `eq` and `inArray` come from the app's own `drizzle-orm`, so the column
  * objects and the operators always belong to the same copy of the library.
  * `inArray` is optional; without it, arrays load one row at a time.
+ *
+ * @experimental The API may change in a minor release.
  */
 export function drizzleEntity<Row = any>(
   db: any,

@@ -236,6 +236,9 @@ Because assigning a model to a property is common, `ModelSynth` only dehydrates 
 
 Lucid is optional. Query builders like Kysely and Drizzle return plain objects, with no model class for a synthesizer to recognise. Put one in a public property as it is and **every selected column is written into the page**, where anyone can read it in the `wire:snapshot` attribute. In development, Livewire warns when a public property holds a row with columns such as `password_hash` or `api_token`.
 
+> [!WARNING]
+> `@entity()`, `kyselyEntity()` and `drizzleEntity()` are experimental: their API may change in a minor release.
+
 Declare the property with `@entity()` instead. It works like a Lucid model: only the key goes into the snapshot, and the record is loaded again on the next request.
 
 ```ts
