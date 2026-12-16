@@ -232,6 +232,65 @@ Because assigning a model to a property is common, `ModelSynth` only dehydrates 
   }
   ```
 
+### Records from Kysely, Drizzle or any data layer
+
+Lucid is optional. Query builders like Kysely and Drizzle return plain objects, with no model class for a synthesizer to recognise. Put one in a public property as it is and **every selected column is written into the page**, where anyone can read it in the `wire:snapshot` attribute. In development, Livewire warns when a public property holds a row with columns such as `password_hash` or `api_token`.
+
+Declare the property with `@entity()` instead. It works like a Lucid model: only the key goes into the snapshot, and the record is loaded again on the next request.
+
+```ts
+import { Component, kyselyEntity } from 'adonisjs-livewire'
+import { entity } from 'adonisjs-livewire/decorators'
+import { db } from '#services/db'
+
+export default class EditCompany extends Component {
+  @entity(kyselyEntity(db, 'companies'))
+  declare company: Company
+
+  @entity(kyselyEntity(db, 'contacts'))
+  declare contacts: Contact[]
+
+  async mount(id: number) {
+    this.company = await db.selectFrom('companies').selectAll().where('id', '=', id).executeTakeFirstOrThrow()
+    this.contacts = await db.selectFrom('contacts').selectAll().where('company_id', '=', id).execute()
+  }
+}
+```
+
+With Drizzle, pass the table, its key column and the operators from your own `drizzle-orm`:
+
+```ts
+import { eq, inArray } from 'drizzle-orm'
+import { Component, drizzleEntity } from 'adonisjs-livewire'
+import { companies } from '#database/schema'
+
+export default class EditCompany extends Component {
+  @entity(drizzleEntity(db, companies, 'id', { eq, inArray }))
+  declare company: typeof companies.$inferSelect
+}
+```
+
+For anything else (raw SQL, an HTTP API, a cache) write the definition yourself:
+
+```ts
+@entity({
+  key: (row: Company) => row.id,
+  load: (id: number) => companiesApi.find(id),
+  loadMany: (ids: number[]) => companiesApi.findMany(ids), // optional
+})
+declare company: Company
+```
+
+How it behaves:
+
+- **The snapshot holds only the key** (`[null, { s: 'ent', key: 42 }]`); `bigint` keys are kept as they are.
+- **Arrays** keep their order. They load in one query with `loadMany` (both adapters provide it), or one record at a time without it.
+- **A record that no longer exists** raises `EntityNotFoundException`, a 404, like Lucid's `E_ROW_NOT_FOUND`.
+- **The browser can't write the property.** `wire:model="company.name"` and `$set('company', ...)` are refused, as with Lucid models. Bind scalar properties and write the record from an action.
+- **The table and the loader come from the class,** never from the request: a tampered snapshot can't point the property at another table.
+- **`null` stays `null`** and loads nothing.
+- **Nothing to register.** `@entity()` works without adding a synthesizer, and neither Kysely nor Drizzle is a dependency of this package.
+
 ### Custom Types
 
 If a property's type isn't one of the ones above, dehydration throws `Property type not supported in Livewire for property: [...]`. To support your own classes, write and register a custom synthesizer — see [Synthesizers](synthesizers) for the full walkthrough, including how to implement `get()`/`set()` so `wire:model` can bind to nested keys of your type.

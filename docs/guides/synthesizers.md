@@ -100,7 +100,7 @@ async hydrate(value: string, _meta: Record<string, any>, _hydrateChild: any): Pr
 
 `hydrate()` is the mirror image: it receives the serialized `value` and the `meta` object, and must return a live instance of the original type.
 
-Livewire ships several built-in synthesizers, registered automatically by `LivewireProvider`: `ModelSynth` (Lucid models), `FileUploadSynth` (uploaded files), `ArraySynth` (arrays containing non-primitive items), `DateSynth` (`Date` objects), and `FormObjectSynth` ([form objects](forms)). You can find their source under `packages/livewire/src/synthesizers/`.
+Livewire ships several built-in synthesizers, registered automatically by `LivewireProvider`: `ModelSynth` (Lucid models, when Lucid is installed), `FileUploadSynth` (uploaded files), `ArraySynth` (arrays containing non-primitive items), `DateSynth` (`Date` objects), and `FormObjectSynth` ([form objects](forms)). `EntitySynth` handles [`@entity()` properties](properties#records-from-kysely-drizzle-or-any-data-layer) and needs no registration: the property's declaration picks it, since rows from query builders are plain objects. You can find their source under `packages/livewire/src/synthesizers/`.
 
 ## Registering a custom synthesizer
 
