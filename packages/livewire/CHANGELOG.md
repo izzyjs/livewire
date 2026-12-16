@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.2.4
+
+### Patch Changes
+
+- [#17](https://github.com/izzyjs/livewire/pull/17) [`b376306`](https://github.com/izzyjs/livewire/commit/b376306be0d7a48b178b0a2244b0c497295e2d0c) Thanks [@lncitador](https://github.com/lncitador)! - Stop listing the views directories on every request. Edge 6 lists components with a recursive `readdirSync` on every `createRenderer()`, even with template caching on, because the global `edge` instance is created before AdonisJS enables the cache. When Edge caches templates, the listing is now kept until a disk is mounted or unmounted or an in-memory template is registered or removed. With caching off (development), new component files still show up right away.
+
 ## 2.2.3
 
 ### Patch Changes
