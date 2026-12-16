@@ -10,7 +10,10 @@ import { SupportDecorators } from '../src/features/support_decorators/support_de
 import { SupportEvents } from '../src/features/support_events/support_events.js'
 import { ModelSynth } from '../src/synthesizers/model.js'
 import { assignClientObject } from '../src/utils/client_input.js'
-import { locked } from '../src/decorators/index.js'
+import { locked, form } from '../src/decorators/index.js'
+import { Form } from '../src/form.js'
+import { FormObjectSynth } from '../src/synthesizers/form_object.js'
+import { SupportFormObjects } from '../src/features/support_form_objects/support_form_objects.js'
 import { setupApp } from './helpers.js'
 
 /**
@@ -283,5 +286,83 @@ test.group('client input | synthesizers', () => {
     )
     assert.include(effects.html!, 'loaded:7')
     assert.notInclude(effects.html!, '4242')
+  })
+})
+
+class LoginForm extends Form {
+  email = ''
+  password = ''
+}
+
+class LoginPage extends Component {
+  @form()
+  declare form: LoginForm
+
+  async render() {
+    return this.view.renderRaw('<div>{{ form.email }}</div>')
+  }
+}
+
+async function bootLogin(app: any, cleanup: (fn: () => void) => void) {
+  const features = [...Livewire.FEATURES]
+  const synths = [...Livewire.PROPERTY_SYNTHESIZERS]
+  cleanup(() => {
+    Livewire.FEATURES = features
+    Livewire.PROPERTY_SYNTHESIZERS = synths
+  })
+
+  const livewire = new LivewireFactory(app).create()
+  Livewire.FEATURES = [SupportDecorators, SupportFormObjects]
+  Livewire.PROPERTY_SYNTHESIZERS = [FormObjectSynth]
+
+  const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
+  const ctx = new HttpContextFactory().create()
+  Object.defineProperty(ctx, 'view', {
+    value: edge.createRenderer(),
+    writable: true,
+    configurable: true,
+  })
+  livewire.component('login', LoginPage)
+
+  return async (updates: Record<string, any>) => {
+    const html = (await livewire.mount(ctx, 'login'))!
+    const snapshot = JSON.parse(html.match(/wire:snapshot="([^"]+)"/)![1].replace(/&quot;/g, '"'))
+    return livewire.update(ctx, snapshot, updates, [])
+  }
+}
+
+test.group('client input | @form() properties', () => {
+  test('the browser can update a @form() property as a whole object', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    const update = await bootLogin(app, cleanup)
+
+    const [snapshot, effects] = await update({ form: { email: 'a@b.c', password: 'secret' } })
+    assert.include(JSON.stringify(snapshot.data.form), 'a@b.c')
+    assert.include(effects.html, 'a@b.c')
+  })
+
+  test('the browser can update a single field of a @form() property', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    const update = await bootLogin(app, cleanup)
+
+    const [snapshot] = await update({ 'form.email': 'x@y.z' })
+    assert.include(JSON.stringify(snapshot.data.form), 'x@y.z')
+  })
+
+  test('a prototype key inside a form update is still refused', async ({ assert, cleanup }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    const update = await bootLogin(app, cleanup)
+
+    await assert.rejects(() => update({ 'form.__proto__.polluted': 1 }), /refusing to update/)
+    assert.isUndefined((Object.prototype as any).polluted)
   })
 })

@@ -5,6 +5,8 @@
  * the component's internals.
  */
 
+import { isFormProperty } from '../features/support_form_objects/form_decorator.js'
+
 /**
  * Path segments that reach an object's prototype. Writing through any of
  * them pollutes every object of that class (or every object, full stop),
@@ -83,6 +85,9 @@ export function isClientWritableProperty(component: object, name: string): boole
   if (typeof name !== 'string' || name.length === 0) return false
   if (name.startsWith('__') || isPrototypeSegment(name)) return false
   if (RESERVED_PROPERTIES.has(name)) return false
+  // `@form()` declares its property as an accessor on the class prototype,
+  // so it is component state without being an own property.
+  if (isFormProperty(component, name)) return true
   if (!Object.prototype.hasOwnProperty.call(component, name)) return false
   return typeof (component as any)[name] !== 'function'
 }
