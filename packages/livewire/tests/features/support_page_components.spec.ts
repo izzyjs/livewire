@@ -251,14 +251,47 @@ test.group('Title Decorator', () => {
 
     const mockView = {
       renderRaw: async (template: string, data: any) => {
-        assert.equal(template, '@component(layoutName, layoutProps)\n<div>Inner</div>\n@end')
-        assert.equal(data.layoutName, 'components/layouts/app')
-        assert.deepEqual(data.layoutProps, { title: 'App' })
-        return `<main>${template}</main>`
+        assert.notInclude(template, '<div>Inner</div>')
+        assert.equal(data.__livewireLayoutName, 'components/layouts/app')
+        assert.deepEqual(data.__livewireLayoutProps, { title: 'App' })
+        return `<main>${data.__livewirePageHtml}</main>`
       },
     }
 
     const wrapped = await pageLayout.wrap(mockView, '<div>Inner</div>')
-    assert.include(wrapped, '<div>Inner</div>')
+    assert.equal(wrapped, '<main><div>Inner</div></main>')
+  })
+
+  test('page HTML holding {{ }} typed by a user is not compiled by the layout', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+
+    @layout('layouts/app')
+    class HostilePage extends Component {
+      title = 'Hostil {{ 7*7 }} pid={{ process.pid }} @if(true)x@end'
+      async render() {
+        return this.view.renderRaw('<h1>{{ title }}</h1>')
+      }
+    }
+
+    const livewire = new LivewireFactory(app).create()
+    livewire.component('hostile', HostilePage)
+
+    const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
+    edge.registerTemplate('layouts/app', {
+      template: '<main>{{{ await $slots.main() }}}</main>',
+    })
+
+    const ctx = new HttpContextFactory().create()
+    bindViewToCtx(ctx, edge)
+
+    const html = (await livewire.mount(ctx, 'hostile'))!
+    assert.include(html, '<main>')
+    assert.include(html, 'Hostil {{ 7*7 }} pid={{ process.pid }} @if(true)x@end')
+    assert.notInclude(html, 'Hostil 49')
+    assert.notInclude(html, `pid=${process.pid}`)
   })
 })

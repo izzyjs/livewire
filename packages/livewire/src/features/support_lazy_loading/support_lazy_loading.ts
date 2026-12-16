@@ -130,7 +130,12 @@ export class SupportLazyLoading extends ComponentHook {
   async getPlaceholderHtml(params) {
     // 1. Check if component has a placeholder() method
     if (this.component['placeholder']) {
-      return await this.component.view.renderRaw(await this.component['placeholder'](params))
+      // Output that already went through Edge is not compiled again (see
+      // `renderTemplate`): only template source returned as-is is.
+      const before = this.component.__edgeRenders()
+      const output = await this.component['placeholder'](params)
+      if (this.component.__edgeRenders() !== before) return output
+      return await this.component.view.renderRaw(output)
     }
 
     // 2. Check for global componentPlaceholder config
