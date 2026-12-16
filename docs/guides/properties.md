@@ -196,8 +196,8 @@ import User from '#models/user'
 export default class EditUser extends Component {
   user!: User
 
-  async mount(id: number) {
-    this.user = await User.findOrFail(id)
+  async mount({ userId }: { userId: number }) {
+    this.user = await User.findOrFail(userId)
   }
 
   async save() {
@@ -253,11 +253,23 @@ export default class EditCompany extends Component {
   @entity(kyselyEntity(db, 'contacts'))
   declare contacts: Contact[]
 
-  async mount(id: number) {
-    this.company = await db.selectFrom('companies').selectAll().where('id', '=', id).executeTakeFirstOrThrow()
-    this.contacts = await db.selectFrom('contacts').selectAll().where('company_id', '=', id).execute()
+  async mount({ companyId }: { companyId: number }) {
+    this.company = await db
+      .selectFrom('companies')
+      .selectAll()
+      .where('id', '=', companyId)
+      .executeTakeFirstOrThrow()
+    this.contacts = await db
+      .selectFrom('contacts')
+      .selectAll()
+      .where('company_id', '=', companyId)
+      .execute()
   }
 }
+```
+
+```edge
+<livewire:edit-company :companyId="company.id" />
 ```
 
 With Drizzle, pass the table, its key column and the operators from your own `drizzle-orm`:

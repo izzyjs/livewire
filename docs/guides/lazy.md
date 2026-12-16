@@ -114,7 +114,7 @@ Parameters passed to lazy components in Edge templates are preserved and passed 
 import { Component } from 'adonisjs-livewire'
 
 export default class UserAnalytics extends Component {
-  async mount(userId: number, period: string) {
+  async mount({ userId, period }: { userId: string; period: string }) {
     // Received when the component actually loads
   }
 }

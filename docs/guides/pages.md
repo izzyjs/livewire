@@ -115,7 +115,7 @@ export default class AdminDashboard extends Component {
 
 ## Accessing Route Parameters
 
-Route parameters are merged into the params passed to the component's `mount()`:
+Route parameters are merged into the params object passed to the component's `mount()`. They arrive as strings, as in the URL:
 
 ```ts
 router.livewire('/users/:id', 'user-detail')
@@ -128,7 +128,7 @@ import User from '#models/user'
 export default class UserDetail extends Component {
   declare user: User
 
-  async mount(id: number) {
+  async mount({ id }: { id: string }) {
     this.user = await User.findOrFail(id)
   }
 
@@ -200,7 +200,7 @@ import User from '#models/user'
 export default class UserDetail extends Component {
   declare user: User
 
-  async mount(userId: number) {
+  async mount({ userId }: { userId: string }) {
     this.user = await User.findOrFail(userId)
   }
 

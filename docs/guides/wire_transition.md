@@ -14,7 +14,7 @@ export default class ShowPost extends Component {
   declare post: Post
   declare showComments: boolean
 
-  mount(post: Post) {
+  mount({ post }: { post: Post }) {
     this.post = post
     this.showComments = false
   }

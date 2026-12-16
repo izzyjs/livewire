@@ -72,7 +72,7 @@ import Post from '#models/post'
 export default class ShowPost extends Component {
   postId!: number
 
-  async mount(postId: number) {
+  async mount({ postId }: { postId: number }) {
     this.postId = postId
   }
 
@@ -109,8 +109,8 @@ import Post from '#models/post'
 export default class ShowPost extends Component {
   post!: Post
 
-  async mount(postId: number) {
-    this.post = (await Post.find(postId))!
+  async mount({ postId }: { postId: number }) {
+    this.post = await Post.findOrFail(postId)
   }
 
   async delete() {
@@ -135,7 +135,7 @@ export default class ShowPost extends Component {
   @locked()
   postId!: number
 
-  async mount(postId: number) {
+  async mount({ postId }: { postId: number }) {
     this.postId = postId
   }
 

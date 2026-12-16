@@ -14,8 +14,8 @@ export default class ShowPost extends Component {
   @locked()
   postId!: number
 
-  async mount(id: number) {
-    this.postId = id
+  async mount({ postId }: { postId: number }) {
+    this.postId = postId
   }
 
   async delete() {
