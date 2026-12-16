@@ -20,6 +20,7 @@ export {
   EntityNotFoundException,
   type EntityDefinition,
 } from './src/features/support_entities/entity.js'
+export { kyselyEntity, drizzleEntity } from './src/features/support_entities/adapters.js'
 export { compose } from '@poppinss/utils'
 export { type HasValidate } from './src/features/support_validation/types.js'
 export { TemporaryUploadedFile } from './src/features/support_file_uploads/temporary_uploaded_file.js'

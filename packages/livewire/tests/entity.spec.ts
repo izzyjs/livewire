@@ -8,6 +8,7 @@ import { edgePluginLivewire } from '../src/plugins/edge/plugin.js'
 import { SupportDecorators } from '../src/features/support_decorators/support_decorators.js'
 import { entity } from '../src/decorators/index.js'
 import { EntityNotFoundException } from '../src/features/support_entities/entity.js'
+import { kyselyEntity, drizzleEntity } from '../src/features/support_entities/adapters.js'
 import { setupApp } from './helpers.js'
 
 /**
@@ -244,5 +245,150 @@ test.group('@entity()', (group) => {
     assert.deepEqual(snapshot.data.company, [null, { key: 1, s: 'ent' }])
     const [, effects] = await update(snapshot, {}, [{ method: 'touch' }])
     assert.include(effects.html, 'Acme|')
+  })
+})
+
+test.group('@entity() adapters', () => {
+  async function sqlite() {
+    const { default: Database } = await import('better-sqlite3')
+    const raw = new Database(':memory:')
+    raw.exec(`
+      create table companies (id integer primary key, name text not null, secret_token text not null);
+      insert into companies (id, name, secret_token) values
+        (1, 'Acme', 'tok-1'), (2, 'Globex', 'tok-2'), (3, 'Initech', 'tok-3');
+    `)
+    return raw
+  }
+
+  async function bootWith(app: any, cleanup: (fn: () => void) => void, Ctor: any) {
+    const features = [...Livewire.FEATURES]
+    const synths = [...Livewire.PROPERTY_SYNTHESIZERS]
+    cleanup(() => {
+      Livewire.FEATURES = features
+      Livewire.PROPERTY_SYNTHESIZERS = synths
+    })
+    const livewire = new LivewireFactory(app).create()
+    Livewire.FEATURES = [SupportDecorators]
+    Livewire.PROPERTY_SYNTHESIZERS = []
+    const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
+    const ctx = new HttpContextFactory().create()
+    Object.defineProperty(ctx, 'view', { value: edge.createRenderer(), writable: true })
+    livewire.component('adapter-test', Ctor)
+
+    const html = (await livewire.mount(ctx, 'adapter-test'))!
+    const snapshot = JSON.parse(html.match(/wire:snapshot="([^"]+)"/)![1].replace(/&quot;/g, '"'))
+    const [, effects] = await livewire.update(ctx, snapshot, {}, [
+      { method: 'touch', params: [], metadata: {} },
+    ])
+    return { html, snapshot, rerendered: effects.html ?? '' }
+  }
+
+  test('kyselyEntity loads one row and arrays in one query', async ({ assert, cleanup }) => {
+    const { Kysely, SqliteDialect } = await import('kysely')
+    const raw = await sqlite()
+    const queries: string[] = []
+    const db = new Kysely<any>({
+      dialect: new SqliteDialect({ database: raw }),
+      log: (event) => {
+        queries.push(event.query.sql)
+      },
+    })
+    cleanup(() => db.destroy())
+
+    const rows = await db.selectFrom('companies').selectAll().orderBy('id').execute()
+
+    class KyselyPage extends Component {
+      @entity(kyselyEntity(db, 'companies'))
+      declare company: any
+
+      @entity(kyselyEntity(db, 'companies'))
+      declare list: any[]
+
+      touched = 0
+      mount() {
+        this.company = rows[1]
+        this.list = [rows[2], rows[0]]
+      }
+      touch() {
+        this.touched++
+      }
+      async render() {
+        return this.view.renderRaw(
+          '<div>{{ company.name }}|{{ list.map((c) => c.name).join(",") }}</div>'
+        )
+      }
+    }
+
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    queries.length = 0
+    const { html, snapshot, rerendered } = await bootWith(app, cleanup, KyselyPage)
+
+    assert.deepEqual(snapshot.data.company, [null, { key: 2, s: 'ent' }])
+    assert.deepEqual(snapshot.data.list, [null, { keys: [3, 1], s: 'ent' }])
+    assert.notInclude(html, 'tok-')
+    assert.include(rerendered, 'Globex|Initech,Acme')
+    assert.lengthOf(queries, 2)
+    assert.match(queries.join('\n'), /"id" in \(\?, \?\)/)
+  })
+
+  test('drizzleEntity loads one row and arrays with inArray', async ({ assert, cleanup }) => {
+    const { drizzle } = await import('drizzle-orm/better-sqlite3')
+    const { sqliteTable, integer, text } = await import('drizzle-orm/sqlite-core')
+    const { eq, inArray, asc } = await import('drizzle-orm')
+    const raw = await sqlite()
+    cleanup(() => raw.close())
+    const queries: string[] = []
+    const db = drizzle(raw, { logger: { logQuery: (query) => void queries.push(query) } })
+    const companiesTable = sqliteTable('companies', {
+      id: integer('id').primaryKey(),
+      name: text('name').notNull(),
+      secretToken: text('secret_token').notNull(),
+    })
+
+    const rows = await db.select().from(companiesTable).orderBy(asc(companiesTable.id))
+
+    class DrizzlePage extends Component {
+      @entity(drizzleEntity(db, companiesTable, 'id', { eq, inArray }))
+      declare company: any
+
+      @entity(drizzleEntity(db, companiesTable, 'id', { eq, inArray }))
+      declare list: any[]
+
+      touched = 0
+      mount() {
+        this.company = rows[0]
+        this.list = [rows[1], rows[2]]
+      }
+      touch() {
+        this.touched++
+      }
+      async render() {
+        return this.view.renderRaw(
+          '<div>{{ company.name }}|{{ list.map((c) => c.name).join(",") }}</div>'
+        )
+      }
+    }
+
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    queries.length = 0
+    const { html, snapshot, rerendered } = await bootWith(app, cleanup, DrizzlePage)
+
+    assert.deepEqual(snapshot.data.company, [null, { key: 1, s: 'ent' }])
+    assert.deepEqual(snapshot.data.list, [null, { keys: [2, 3], s: 'ent' }])
+    assert.notInclude(html, 'tok-')
+    assert.include(rerendered, 'Acme|Globex,Initech')
+    assert.lengthOf(queries, 2)
+    assert.match(queries.join('\n'), / in \(\?, \?\)/)
+  })
+
+  test('drizzleEntity rejects a column the table does not have', async ({ assert }) => {
+    const { sqliteTable, integer } = await import('drizzle-orm/sqlite-core')
+    const table = sqliteTable('t', { id: integer('id') })
+    assert.throws(
+      () => drizzleEntity({}, table, 'uuid', { eq: () => null }),
+      /could not find column "uuid"/
+    )
   })
 })
