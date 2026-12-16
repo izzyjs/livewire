@@ -25,6 +25,7 @@ import Async from '../features/support_async/async.js'
 
 // Re-export form decorator from support_form_objects
 export { form } from '../features/support_form_objects/form_decorator.js'
+export { entity } from '../features/support_entities/entity.js'
 
 export function title(value: string) {
   return function (constructor: typeof Component) {

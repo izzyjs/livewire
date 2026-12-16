@@ -2,9 +2,19 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import string from '@poppinss/utils/string'
 import { Synth } from './synth.js'
-import { BaseModel } from '@adonisjs/lucid/orm'
-import { errors } from '@adonisjs/lucid'
 import { type Config, defaultConfig } from '../define_config.js'
+
+/**
+ * Lucid is optional. Without it, ModelSynth never matches (there is no
+ * BaseModel to be an instance of) and apps use `@entity()` or plain data.
+ */
+const lucidOrm = await import('@adonisjs/lucid/orm').catch(() => null)
+const lucid = lucidOrm ? await import('@adonisjs/lucid').catch(() => null) : null
+const BaseModel: (abstract new (...args: any[]) => any) | null = lucidOrm?.BaseModel ?? null
+
+export function isLucidAvailable(): boolean {
+  return BaseModel !== null
+}
 
 export class ModelSynth extends Synth {
   static key = 'mdl'
@@ -15,7 +25,7 @@ export class ModelSynth extends Synth {
   }
 
   static match(target: any) {
-    return target instanceof BaseModel
+    return BaseModel !== null && target instanceof BaseModel
   }
 
   get(_target?: any, _key?: string): never {
@@ -54,7 +64,7 @@ export class ModelSynth extends Synth {
     // PHP parity: firstOrFail.
     const model = await Model.find(meta.key)
     if (!model) {
-      throw new errors.E_ROW_NOT_FOUND(Model)
+      throw new lucid!.errors.E_ROW_NOT_FOUND(Model)
     }
     return model
   }

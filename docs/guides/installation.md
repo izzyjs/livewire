@@ -9,7 +9,8 @@ Before installing, ensure your application meets the following minimum requireme
 - **Node.js**: `v24.0.0` or higher
 - **AdonisJS**: `v7` (`@adonisjs/core`)
 - **Edge.js**: `v6.2` or higher (`edge.js`)
-- **Session, Shield, Lucid and VineJS**: `@adonisjs/session`, `@adonisjs/shield`, `@adonisjs/lucid` and `@vinejs/vine`. The official web starter kit (`npm init adonisjs@latest -- --kit=web`) ships with all of them.
+- **Session, Shield and VineJS**: `@adonisjs/session`, `@adonisjs/shield` and `@vinejs/vine`. The official web starter kit (`npm init adonisjs@latest -- --kit=web`) ships with all of them.
+- **Lucid (optional)**: `@adonisjs/lucid`, for [Lucid models in properties](properties#lucid-models). Apps on Kysely, Drizzle or any other data layer don't need it: see [records from any data layer](properties#records-from-kysely-drizzle-or-any-data-layer).
 
 ## Install adonisjs-livewire
 
