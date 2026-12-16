@@ -1,5 +1,27 @@
 # adonisjs-livewire
 
+## 2.2.2
+
+### Patch Changes
+
+- [#13](https://github.com/izzyjs/livewire/pull/13) [`ad05328`](https://github.com/izzyjs/livewire/commit/ad05328b0aaf473c40689409af4d67b36074bd35) Thanks [@lncitador](https://github.com/lncitador)! - Security: requests from the browser can no longer reach a component's internals.
+
+  - Update paths that walk into a prototype (`__proto__`, `constructor`, `prototype`) are refused; before, `{"__proto__.x": 1}` polluted the component class for the whole process.
+  - Only methods declared by the component's own classes (and mixins such as `WithPagination`), plus the magic actions (`$refresh`, `$set`, `$toggle`, `$sync`, `$commit`, `__dispatch`, `__lazyLoad`, uploads), are callable. Framework methods (`setViewPath`, `__setRouter`, `redirect`, ...) and lifecycle hooks (`mount`, `hydrate*`, `updated*`, ...) are not.
+  - Framework fields (`viewPath`, `ctx`, `app`, `__id`, ...) cannot be written by an update.
+  - Which synthesizer hydrates an update, and with which metadata (model class, primary key), now comes only from the signed snapshot. A `[value, { s: 'mdl', model, key }]` tuple sent by the browser no longer loads an arbitrary database row.
+  - `@locked` now also covers nested paths (`owner.id`), `$set`, `$toggle` and `$sync`, and is checked before the value is assigned.
+  - The checksum is compared in constant time, and the debug log no longer prints part of the app key or the snapshot.
+  - A synthesizer that fails while dehydrating fails the request instead of sending the raw object (every model column) to the page.
+
+  Fixes: an unknown key in `updates` no longer drops the updates after it; `__dispatch` ran listeners twice, and listeners from `getListeners()` crashed; `$set`/`$toggle` now fire the `updating*`/`updated*` hooks; the `update` hooks' finishers (form `updated*` hooks) now run; a model row deleted between requests is a 404 (`E_ROW_NOT_FOUND`) instead of `null`; Dates and models inside plain objects are synthesized; `ArraySynth` no longer replaces the component's items with tuples; `memo.locale` follows `ctx.i18n`; root attributes are inserted on the real root tag even when a comment before it mentions the tag name; JSON attributes escape `&`; `$&`-style sequences in `<livewire:...>` attributes are kept literally; Form and `@json` detection no longer depends on class names.
+
+  Performance: the component's state is no longer deep-copied into a new Edge renderer two or three times per request; templates read it at render time. Inline templates (`this.view.renderRaw(...)`) are compiled once instead of on every render (about 40% faster updates for such components), and the EventBus is resolved once.
+
+- [#13](https://github.com/izzyjs/livewire/pull/13) [`8034f0c`](https://github.com/izzyjs/livewire/commit/8034f0c38fcba7561e7bc061940dc46175c56b52) Thanks [@lncitador](https://github.com/lncitador)! - The devtools panel can be resized: drag its top edge, or use the arrow keys with the edge focused. The height is remembered by the browser, and a double-click restores the default.
+
+- [#13](https://github.com/izzyjs/livewire/pull/13) [`0e635b5`](https://github.com/izzyjs/livewire/commit/0e635b5915ea316b0b7963f0aed042a73b84e069) Thanks [@lncitador](https://github.com/lncitador)! - Security: a component's HTML is no longer compiled by Edge a second time. `mount()` and `update()` ran the output of `render()` through `renderRaw()` again even when Edge had already rendered it (`this.view.render()` / `this.view.renderRaw()`), so `{{ }}` that reached the page through component data (a name typed by a user, for example) was executed on the server, and a value such as `{{ a.b.c }}` broke the page. Edge output is now used as rendered; a `render()` that returns template source without calling the view is still compiled, once. The "render" hooks also run once on mount instead of twice, and `Livewire.test()` follows the same rule.
+
 ## 2.2.1
 
 ### Patch Changes
