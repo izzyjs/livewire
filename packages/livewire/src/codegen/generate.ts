@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, writeFile } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +9,7 @@ import { serializeManifest } from './manifest.js'
 import { scanComponent } from './component_scanner.js'
 import { scanLivewireRoutes } from './route_scanner.js'
 import type { ComponentContract, LivewireManifest } from './types.js'
+import string from '@adonisjs/core/helpers/string'
 import { componentLookupKey, componentNameFromSource } from './component_name.js'
 
 const COMPONENT_EXTENSIONS = new Set(['.edge', '.js', '.ts', '.tsx'])
@@ -31,9 +33,10 @@ export async function generateLivewireContract(options: {
     relative(appRoot, resolve(appRoot, options.classNamespace)).split(sep).join('/'),
     relative(appRoot, resolve(appRoot, options.viewNamespace)).split(sep).join('/')
   )
+  const viewRoot = relative(appRoot, resolve(appRoot, options.viewNamespace)).split(sep).join('/')
   const manifest: LivewireManifest = {
     schemaVersion: 1,
-    components,
+    components: withViews(appRoot, components, viewRoot),
     routes,
   }
   const outputDirectory = join(appRoot, '.adonisjs', 'livewire')
@@ -167,6 +170,46 @@ function runtimeComponent(
   ]
 
   return candidates.map((candidate) => bySource.get(candidate)).find(Boolean)
+}
+
+/** Records the template each component renders, so tooling (the Edge language server) maps a view to its class. */
+function withViews(
+  appRoot: string,
+  components: Record<string, ComponentContract>,
+  viewNamespace: string
+): Record<string, ComponentContract> {
+  return Object.fromEntries(
+    Object.entries(components).map(([name, component]) => {
+      const view = componentView(appRoot, component, viewNamespace)
+      return [name, view ? { ...component, view } : component]
+    })
+  )
+}
+
+function componentView(
+  appRoot: string,
+  component: ComponentContract,
+  viewNamespace: string
+): string | undefined {
+  if (component.source.endsWith('.edge')) {
+    return component.source
+  }
+
+  // a class component renders `livewire/<dash-case name>` from the Edge views root (request_handler), and the
+  // registry looks single-file views up under view_namespace in snake_case
+  const dashPath = component.name
+    .split('.')
+    .map((segment) => string.dashCase(segment))
+    .join('/')
+  const snakePath = componentLookupKey(component.name).replace(/\./g, '/')
+  const candidates = [
+    `resources/views/livewire/${dashPath}.edge`,
+    `${viewNamespace}/${dashPath}.edge`,
+    `${viewNamespace}/${snakePath}.edge`,
+    `${viewNamespace}/${snakePath}/index.edge`,
+  ]
+
+  return candidates.find((candidate) => existsSync(join(appRoot, candidate)))
 }
 
 async function writeAtomically(path: string, contents: string): Promise<void> {
