@@ -6,6 +6,7 @@
     "access": "public"
   },
   "main": "build/index.js",
+  "edgeLsp": "./build/src/edge_lsp.js",
   "type": "module",
   "files": [
     "build",
@@ -14,7 +15,8 @@
     "package.json"
   ],
   "exports": {
-    ".": "./build/index.js"
+    ".": "./build/index.js",
+    "./edge_lsp": "./build/src/edge_lsp.js"
   },
   "scripts": {
     "test": "cross-env NODE_DEBUG=izzyjs:edge-tags c8 npm run quick:test",
