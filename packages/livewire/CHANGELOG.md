@@ -1,5 +1,18 @@
 # adonisjs-livewire
 
+## 2.4.0
+
+### Minor Changes
+
+- [#27](https://github.com/izzyjs/livewire/pull/27) [`cc33578`](https://github.com/izzyjs/livewire/commit/cc3357823bb9bec757b44352c21f59ed7dd3125e) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server support for HTML-like elements. `@izzyjs/edge-tags` ships an `edgeLsp` plug-in declaring its `<x-name>`, `<disk::name>` and `<x-slot>` syntax, so the server checks those elements against the component's props. The Livewire plug-in declares `<livewire:name>` and types `@livewire`: the component must exist and attributes named like its public props must match their types.
+
+- [#25](https://github.com/izzyjs/livewire/pull/25) [`288a196`](https://github.com/izzyjs/livewire/commit/288a1967cb5f63a080c260b0eb638e99ad05ed09) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server plug-in: through its `edgeLsp` field, the Edge language server (edge-volar) types each Livewire template by its component, checks `wire:*` directives against the component's methods and properties and completes them. The contract in `.adonisjs/livewire/components.json` now records the template each component renders (`view`).
+
+### Patch Changes
+
+- Updated dependencies [[`cc33578`](https://github.com/izzyjs/livewire/commit/cc3357823bb9bec757b44352c21f59ed7dd3125e)]:
+  - @izzyjs/edge-tags@1.1.0
+
 ## 2.3.1
 
 ### Patch Changes
