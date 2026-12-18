@@ -1,5 +1,11 @@
 # @izzyjs/edge-tags
 
+## 1.1.0
+
+### Minor Changes
+
+- [#27](https://github.com/izzyjs/livewire/pull/27) [`cc33578`](https://github.com/izzyjs/livewire/commit/cc3357823bb9bec757b44352c21f59ed7dd3125e) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server support for HTML-like elements. `@izzyjs/edge-tags` ships an `edgeLsp` plug-in declaring its `<x-name>`, `<disk::name>` and `<x-slot>` syntax, so the server checks those elements against the component's props. The Livewire plug-in declares `<livewire:name>` and types `@livewire`: the component must exist and attributes named like its public props must match their types.
+
 ## 1.0.0
 
 ### Major Changes
