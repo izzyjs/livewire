@@ -260,7 +260,7 @@ function resolveComponentPath(dotted: string, mount?: string, edge?: Edge): stri
  * codebase's own `foo:bar` custom-prop convention. Their colons (and dashes)
  * are meaningful to the framework, so they must survive verbatim.
  */
-const FRAMEWORK_ATTRIBUTE_PREFIXES = ['wire:', 'x-', '@', 'v-', 'data-']
+export const FRAMEWORK_ATTRIBUTE_PREFIXES = ['wire:', 'x-', '@', 'v-', 'data-']
 
 /**
  * Converts a colon-separated attribute key to camelCase.

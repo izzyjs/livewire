@@ -2,7 +2,12 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
-import plugin, { MANIFEST, directiveTarget, livewireDirectives } from '../src/edge_lsp.js'
+import plugin, {
+  MANIFEST,
+  directiveTarget,
+  livewireDirectives,
+  livewireElements,
+} from '../src/edge_lsp.js'
 import { generateLivewireContract } from '../src/codegen/generate.js'
 
 const COUNTER = [
@@ -103,6 +108,20 @@ test.group('Edge language server plug-in', () => {
       'LivewireState["orphan"]'
     )
     assert.deepEqual(contribution?.watch, [MANIFEST])
+  }).timeout(60_000)
+
+  test('<livewire:...> elements and @livewire tags are typed by the mounted component', async ({
+    assert,
+    fs,
+  }) => {
+    const contribution = plugin.activate(await livewireApp(fs))
+    const [typings] = contribution?.emit?.() ?? []
+
+    assert.deepEqual(contribution?.elements, [livewireElements])
+    assert.equal(contribution?.tags?.livewire.call, '__livewire')
+    assert.include(typings.content, '"counter": Pick<LivewireState["counter"], "count">')
+    assert.include(typings.content, '"orphan": Pick<LivewireState["orphan"], "count">')
+    assert.include(typings.content, 'declare function __livewire<K extends keyof LivewireProps>(')
   }).timeout(60_000)
 
   test('wire:* directives name properties, methods or nothing', ({ assert }) => {
