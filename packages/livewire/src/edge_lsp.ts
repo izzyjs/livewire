@@ -1,0 +1,210 @@
+/*
+ * adonisjs-livewire
+ *
+ * Plug-in for the Edge language server (edge-volar), found through the `edgeLsp` field of package.json.
+ * A Livewire template's state is its component: `{{ count }}` has the type of `Counter.count`, an unknown name is
+ * an error, Ctrl/Cmd+click opens the class, and wire:* directives are checked against the component's members.
+ * Everything comes from the contract the codegen writes (.adonisjs/livewire/components.json).
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import type { ComponentContract, LivewireManifest } from './codegen/types.js'
+
+/*
+ * The part of edge-volar's plug-in contract this plug-in uses (edge-volar/types, api 3).
+ * shortcut: copied until edge-volar is on npm, then `import type { EdgePlugin } from 'edge-volar/types'`.
+ */
+interface DirectiveSet {
+  prefix: string
+  label: string
+  directives: [name: string, doc: string][]
+  target(directive: string): 'methods' | 'properties' | undefined
+  extraMethods?: [name: string, doc: string][]
+  isHiddenMethod?(name: string): boolean
+}
+
+interface PluginContribution {
+  stateFor?: (relPath: string) => { type: string; strict: boolean } | undefined
+  emit?: () => { path: string; content: string }[]
+  watch?: string[]
+  directives?: DirectiveSet[]
+}
+
+interface EdgePlugin {
+  name: string
+  api: 2 | 3
+  activate(context: { root: string; outDir: string }): PluginContribution | undefined
+}
+
+export const MANIFEST = '.adonisjs/livewire/components.json'
+
+/** Livewire directives: [name, what it does] */
+const DIRECTIVES: [name: string, doc: string][] = [
+  ['wire:model', 'Two-way binding to a property, synced on the next request'],
+  ['wire:model.live', 'Binding synced on every input (debounced 150ms)'],
+  ['wire:model.blur', 'Binding synced when the field loses focus'],
+  ['wire:model.change', 'Binding synced on the change event'],
+  ['wire:model.live.debounce.500ms', 'Live binding with a custom debounce'],
+  ['wire:model.number', 'Binding cast to a number'],
+  ['wire:model.boolean', 'Binding cast to a boolean'],
+  ['wire:model.fill', 'Take the initial value from the HTML value attribute'],
+  ['wire:click', 'Call a component method on click'],
+  ['wire:click.prevent', 'Call a method on click, preventing the default action'],
+  ['wire:submit', 'Call a method when the form is submitted (default prevented)'],
+  ['wire:keydown', 'Call a method on keydown'],
+  ['wire:keydown.enter', 'Call a method when Enter is pressed'],
+  ['wire:keyup', 'Call a method on keyup'],
+  ['wire:change', 'Call a method on change'],
+  ['wire:blur', 'Call a method on blur'],
+  ['wire:focus', 'Call a method on focus'],
+  ['wire:input', 'Call a method on input'],
+  ['wire:init', 'Call a method right after the component renders'],
+  ['wire:poll', 'Refresh the component every 2.5s (or call a method)'],
+  ['wire:poll.5s', 'Refresh the component every 5 seconds'],
+  ['wire:loading', 'Show this element while a request is in flight'],
+  ['wire:loading.remove', 'Hide this element while a request is in flight'],
+  ['wire:loading.attr', 'Add an attribute while loading (e.g. disabled)'],
+  ['wire:loading.class', 'Add classes while loading'],
+  ['wire:target', 'Scope wire:loading/wire:dirty to an action or property'],
+  ['wire:dirty', 'Show while a bound property differs from the server value'],
+  ['wire:offline', 'Show while the browser is offline'],
+  ['wire:key', 'Stable key for an element in a loop'],
+  ['wire:ignore', 'Never morph this element or its children'],
+  ['wire:ignore.self', 'Never morph this element, but update its children'],
+  ['wire:navigate', 'SPA-style navigation for this link'],
+  ['wire:navigate.hover', 'SPA navigation, prefetched on hover'],
+  ['wire:confirm', 'Ask for confirmation before running the action'],
+  ['wire:transition', 'Animate the element when it is shown or hidden'],
+  ['wire:stream', 'Target for streamed content'],
+  ['wire:replace', 'Replace the element instead of morphing it'],
+  ['wire:show', 'Show or hide the element from an expression'],
+  ['wire:text', 'Set the element text from an expression'],
+  ['wire:cloak', 'Hide the element until Livewire has initialized'],
+  ['wire:current', 'Add classes when the link matches the current URL'],
+  ['wire:ref', 'Name this element so the component can target it'],
+]
+
+/** Magic actions, valid wherever a directive names a method */
+const MAGIC: [name: string, doc: string][] = [
+  ['$refresh', 'Re-render the component without calling a method'],
+  ['$set', "Set a property: $set('count', 0)"],
+  ['$toggle', "Flip a boolean property: $toggle('open')"],
+  ['$dispatch', "Dispatch an event: $dispatch('saved')"],
+  ['$parent', 'Call a method on the parent component: $parent.save()'],
+]
+
+// these directives take selectors, durations or expressions, never a member of the component
+const NOT_A_MEMBER =
+  /^(key|ignore|loading|target|dirty|offline|poll|navigate|transition|stream|replace|show|text|current|cloak|ref|confirm|id|sort)\b/
+
+// the browser can never call lifecycle hooks
+const LIFECYCLE =
+  /^(render|mount|boot|booted|hydrate|dehydrate|rendering|rendered|exception|updating|updated)/
+
+/** What the value of `wire:<directive>` names: `wire:model*` a property, other events a method */
+export function directiveTarget(directive: string): 'methods' | 'properties' | undefined {
+  if (/^model(\.|$)/.test(directive)) {
+    return 'properties'
+  }
+  return /^[a-z]/.test(directive) && !NOT_A_MEMBER.test(directive) ? 'methods' : undefined
+}
+
+export const livewireDirectives: DirectiveSet = {
+  prefix: 'wire:',
+  label: 'Livewire',
+  directives: DIRECTIVES,
+  target: directiveTarget,
+  extraMethods: MAGIC,
+  isHiddenMethod: (name) => LIFECYCLE.test(name),
+}
+
+/** The manifest, read again only when it changed on disk (the codegen rewrites it while the app runs) */
+function manifestReader(file: string) {
+  let cached: { mtime: number; manifest: LivewireManifest | undefined } | undefined
+  return () => {
+    const mtime = fs.existsSync(file) ? fs.statSync(file).mtimeMs : -1
+    if (cached?.mtime !== mtime) {
+      cached = {
+        mtime,
+        manifest:
+          mtime < 0 ? undefined : (JSON.parse(fs.readFileSync(file, 'utf8')) as LivewireManifest),
+      }
+    }
+    return cached.manifest
+  }
+}
+
+/**
+ * The state type of a component, as TypeScript reads it from the emitted .d.ts. A class component points at the
+ * class itself, so go-to-definition lands in the real file; a single-file component (its class lives inside the
+ * .edge) gets the members the codegen read from it.
+ */
+function stateType(component: ComponentContract, root: string, outDir: string): string {
+  const importPath = (target: string) => {
+    const rel = path.relative(outDir, path.join(root, target)).split(path.sep).join('/')
+    return rel.startsWith('.') ? rel : `./${rel}`
+  }
+
+  if (!component.source.endsWith('.edge')) {
+    // AdonisJS apps resolve NodeNext: the import names the .js file
+    const specifier = importPath(component.source).replace(/\.(ts|tsx|js)$/, '.js')
+    return `InstanceType<typeof import(${JSON.stringify(specifier)}).default>`
+  }
+
+  // relative imports inside the types were written from the component's folder
+  const rebase = (text: string) =>
+    text.replace(/import\((["'])(\.[^"']*)\1\)/g, (_, quote: string, specifier: string) => {
+      const target = path.posix.join(path.posix.dirname(component.source), specifier)
+      return `import(${quote}${importPath(target)}${quote})`
+    })
+  const typeOf = (type: { text: string; kind: string }) =>
+    type.kind === 'known' ? rebase(type.text) : 'any'
+  const props = Object.entries(component.props).map(
+    ([name, type]) => `${JSON.stringify(name)}: ${typeOf(type)}`
+  )
+  const methods = Object.entries(component.methods).map(
+    ([name, params]) =>
+      `${JSON.stringify(name)}(${params.map((type, i) => `arg${i}: ${typeOf(type)}`).join(', ')}): unknown`
+  )
+  return `{ ${[...props, ...methods].join('; ')} }`
+}
+
+const plugin: EdgePlugin = {
+  name: 'livewire',
+  api: 3,
+  activate({ root, outDir }) {
+    const read = manifestReader(path.join(root, MANIFEST))
+
+    // not a Livewire app, or the codegen has not run yet
+    if (!read()) {
+      return undefined
+    }
+
+    const components = () => Object.values(read()?.components ?? {})
+
+    return {
+      watch: [MANIFEST],
+      directives: [livewireDirectives],
+      stateFor(relPath) {
+        const component = components().find((c) => c.view === relPath)
+        return (
+          component && { type: `LivewireState[${JSON.stringify(component.name)}]`, strict: true }
+        )
+      },
+      emit() {
+        const lines = components().map(
+          (c) => `  ${JSON.stringify(c.name)}: ${stateType(c, root, outDir)}`
+        )
+        return [
+          {
+            path: 'livewire.d.ts',
+            content: `// generated by adonisjs-livewire from ${MANIFEST}\ninterface LivewireState {\n${lines.join('\n')}\n}\n`,
+          },
+        ]
+      },
+    }
+  },
+}
+
+export default plugin

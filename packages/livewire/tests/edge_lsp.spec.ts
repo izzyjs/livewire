@@ -1,0 +1,117 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test } from '@japa/runner'
+import plugin, { MANIFEST, directiveTarget, livewireDirectives } from '../src/edge_lsp.js'
+import { generateLivewireContract } from '../src/codegen/generate.js'
+
+const COUNTER = [
+  'export default class Counter {',
+  '  count: number = 0',
+  '  increment() {}',
+  '}',
+  '',
+].join('\n')
+
+const PROFILE = [
+  '<script server>',
+  '  export default class Profile {',
+  '    name: string = "Ada"',
+  '    save(force: boolean) {}',
+  '  }',
+  '</script>',
+  '<h1>{{ name }}</h1>',
+  '',
+].join('\n')
+
+async function livewireApp(fs: {
+  baseUrl: URL
+  create(path: string, contents: string): Promise<void>
+}) {
+  await fs.create('start/routes.ts', '')
+  await fs.create('app/livewire/counter.ts', COUNTER)
+  await fs.create('app/livewire/orphan.ts', COUNTER.replace('Counter', 'Orphan'))
+  await fs.create('resources/views/livewire/counter.edge', '<p>{{ count }}</p>\n')
+  await fs.create('resources/views/livewire/profile.edge', PROFILE)
+  await generateLivewireContract({
+    appRoot: fs.baseUrl,
+    classNamespace: 'app/livewire',
+    viewNamespace: 'resources/views/livewire',
+    routesFile: fileURLToPath(new URL('start/routes.ts', fs.baseUrl)),
+  })
+  const root = fileURLToPath(fs.baseUrl)
+  return { root, outDir: join(root, 'node_modules/.edge-lsp') }
+}
+
+test.group('Edge language server plug-in', () => {
+  test('stays out of an app without the Livewire contract', async ({ assert, fs }) => {
+    await fs.create('package.json', '{}')
+    assert.isUndefined(plugin.activate({ root: fileURLToPath(fs.baseUrl), outDir: '/tmp' }))
+  })
+
+  test('the codegen records the template each component renders', async ({ assert, fs }) => {
+    const { root } = await livewireApp(fs)
+    const manifest = JSON.parse(await readFile(join(root, MANIFEST), 'utf8'))
+
+    assert.equal(manifest.components.counter.view, 'resources/views/livewire/counter.edge')
+    assert.equal(manifest.components.profile.view, 'resources/views/livewire/profile.edge')
+    assert.notProperty(manifest.components.orphan, 'view')
+  }).timeout(60_000)
+
+  test('a class component template is typed by the class itself', async ({ assert, fs }) => {
+    const contribution = plugin.activate(await livewireApp(fs))
+    const [typings] = contribution?.emit?.() ?? []
+
+    assert.deepEqual(contribution?.stateFor?.('resources/views/livewire/counter.edge'), {
+      type: 'LivewireState["counter"]',
+      strict: true,
+    })
+    assert.include(
+      typings.content,
+      `"counter": InstanceType<typeof import("../../app/livewire/counter.js").default>`
+    )
+    assert.isUndefined(contribution?.stateFor?.('resources/views/pages/home.edge'))
+  }).timeout(60_000)
+
+  test('a single-file component is typed by the members the codegen read', async ({
+    assert,
+    fs,
+  }) => {
+    const contribution = plugin.activate(await livewireApp(fs))
+    const [typings] = contribution?.emit?.() ?? []
+
+    assert.equal(
+      contribution?.stateFor?.('resources/views/livewire/profile.edge')?.type,
+      'LivewireState["profile"]'
+    )
+    assert.include(typings.content, '"profile": { "name": string; "save"(arg0: boolean): unknown }')
+  }).timeout(60_000)
+
+  test('reads the contract again after the codegen rewrites it', async ({ assert, fs }) => {
+    const app = await livewireApp(fs)
+    const contribution = plugin.activate(app)
+    await fs.create('resources/views/livewire/orphan.edge', '<p>{{ count }}</p>\n')
+    await generateLivewireContract({
+      appRoot: fs.baseUrl,
+      classNamespace: 'app/livewire',
+      viewNamespace: 'resources/views/livewire',
+      routesFile: join(app.root, 'start/routes.ts'),
+    })
+
+    assert.equal(
+      contribution?.stateFor?.('resources/views/livewire/orphan.edge')?.type,
+      'LivewireState["orphan"]'
+    )
+    assert.deepEqual(contribution?.watch, [MANIFEST])
+  }).timeout(60_000)
+
+  test('wire:* directives name properties, methods or nothing', ({ assert }) => {
+    assert.equal(directiveTarget('model.live'), 'properties')
+    assert.equal(directiveTarget('click.prevent'), 'methods')
+    assert.equal(directiveTarget('keydown.enter'), 'methods')
+    assert.isUndefined(directiveTarget('key'))
+    assert.isUndefined(directiveTarget('loading.attr'))
+    assert.isTrue(livewireDirectives.isHiddenMethod?.('mount'))
+    assert.isFalse(livewireDirectives.isHiddenMethod?.('increment'))
+  })
+})
