@@ -207,10 +207,17 @@ function stateType(component: ComponentContract, root: string, outDir: string): 
   const typeOf = (type: { text: string; kind: string }) =>
     type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
   const keys = renderEntries.map(([name]) => JSON.stringify(name)).join(' | ')
-  const fields = renderEntries
-    .map(([name, type]) => `${JSON.stringify(name)}: ${typeOf(type)}`)
-    .join('; ')
-  return `Omit<${base}, ${keys}> & { ${fields} }`
+  // `// @source file:line:col` above a key sends the editor's go-to to where render() writes it (edge-volar)
+  const sourceFile = path
+    .relative(outDir, path.join(root, component.source))
+    .split(path.sep)
+    .join('/')
+  const fields = renderEntries.map(([name, type]) => {
+    const at = component.renderDataSource?.[name]
+    const source = at ? `    // @source ${sourceFile}:${at.line}:${at.column}\n` : ''
+    return `${source}    ${JSON.stringify(name)}: ${typeOf(type)}`
+  })
+  return `Omit<${base}, ${keys}> & {\n${fields.join('\n')}\n  }`
 }
 
 const plugin: EdgePlugin = {

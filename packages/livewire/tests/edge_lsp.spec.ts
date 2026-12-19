@@ -174,6 +174,15 @@ test.group('Edge language server plug-in', () => {
     )
     assert.include(typings.content, '"items": { id: number; title: string }[]')
     assert.include(typings.content, '"section": { slug: string; label: string }')
+    // go-to on a render() key lands where render() writes it (edge-volar follows `// @source`)
+    assert.include(
+      typings.content,
+      '    // @source ../../app/livewire/banners.ts:7:7\n    "section":'
+    )
+    assert.include(
+      typings.content,
+      '    // @source ../../app/livewire/banners.ts:8:7\n    "items":'
+    )
     // LivewireProps keeps the class prop type (string), not the render() override
     assert.include(
       typings.content,
