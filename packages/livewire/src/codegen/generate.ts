@@ -52,7 +52,27 @@ export async function generateLivewireContract(options: {
     ),
   ])
 
+  warnLocalConflicts(manifest)
+
   return { manifestPath, declarationsPath }
+}
+
+/** A local named like a component member, with another type: it wins at runtime, the template is typed by the member */
+function warnLocalConflicts(manifest: LivewireManifest) {
+  // runtime aliases repeat a component: warn once per source
+  const warned = new Set<string>()
+  for (const component of Object.values(manifest.components)) {
+    for (const [name, conflict] of Object.entries(component.localConflicts ?? {})) {
+      const key = `${component.source}:${name}`
+      if (warned.has(key)) continue
+      warned.add(key)
+      console.warn(
+        `[livewire] ${component.source}:${conflict.line}:${conflict.column} render() passes "${name}" as ${conflict.localType}, ` +
+          `but ${component.name} has a member "${name}" (${conflict.memberType}): the template is typed by the member. ` +
+          'Rename one of them.'
+      )
+    }
+  }
 }
 
 async function scanComponents(
