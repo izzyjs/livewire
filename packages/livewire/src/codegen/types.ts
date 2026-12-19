@@ -13,6 +13,11 @@ export type ComponentContract = {
   events: Record<string, LivewireType>
   /** Extra template variables passed in `this.view.render(..., data)` inside `render()`. */
   renderData?: Record<string, LivewireType>
+  /**
+   * Where each `renderData` key is written in `source` (1-based line and column), for editor go-to: the first
+   * `this.view.render(view, data)` that passes it.
+   */
+  renderDataSource?: Record<string, { line: number; column: number }>
 }
 
 export type LivewireManifest = {

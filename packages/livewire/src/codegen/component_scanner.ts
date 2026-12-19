@@ -38,6 +38,7 @@ export async function scanComponent(
   const methods: Record<string, LivewireType[]> = {}
   const events: Record<string, LivewireType> = {}
   let renderData: Record<string, LivewireType> = {}
+  let renderDataSource: Record<string, { line: number; column: number }> = {}
 
   for (const member of component.members) {
     if (!isPublicInstanceMember(member)) {
@@ -55,7 +56,11 @@ export async function scanComponent(
 
     const methodName = member.name.text
     if (methodName === 'render') {
-      renderData = scanRenderData(member, checker, sourceUnit)
+      ;({ data: renderData, sources: renderDataSource } = scanRenderData(
+        member,
+        checker,
+        sourceUnit
+      ))
     }
 
     if (LIFECYCLE_METHODS.has(methodName)) {
@@ -84,6 +89,9 @@ export async function scanComponent(
 
   if (Object.keys(renderData).length > 0) {
     contract.renderData = sortRecord(renderData)
+    if (Object.keys(renderDataSource).length > 0) {
+      contract.renderDataSource = sortRecord(renderDataSource)
+    }
   }
 
   return contract
@@ -418,8 +426,12 @@ function scanRenderData(
   method: ts.MethodDeclaration,
   checker: ts.TypeChecker,
   sourceFile: ts.SourceFile
-): Record<string, LivewireType> {
-  if (!method.body) return {}
+): {
+  data: Record<string, LivewireType>
+  sources: Record<string, { line: number; column: number }>
+} {
+  const sources: Record<string, { line: number; column: number }> = {}
+  if (!method.body) return { data: {}, sources }
 
   const collected = new Map<string, LivewireType[]>()
 
@@ -439,6 +451,17 @@ function scanRenderData(
       for (const prop of checker.getPropertiesOfType(dataType)) {
         const propType = checker.getTypeOfSymbolAtLocation(prop, dataArg)
         const serialized = serializeType(propType, checker, sourceFile)
+        // where the key is written: an object literal property in this file (a single-file component's code is a
+        // virtual file, so its positions would not match the .edge)
+        const declaration = prop.valueDeclaration ?? prop.declarations?.[0]
+        if (
+          !(prop.name in sources) &&
+          declaration?.getSourceFile() === sourceFile &&
+          !sourceFile.fileName.endsWith('.edge.ts')
+        ) {
+          const at = sourceFile.getLineAndCharacterOfPosition(declaration.getStart(sourceFile))
+          sources[prop.name] = { line: at.line + 1, column: at.character + 1 }
+        }
         const list = collected.get(prop.name) ?? []
         list.push(serialized)
         collected.set(prop.name, list)
@@ -460,7 +483,7 @@ function scanRenderData(
   for (const [name, types] of collected) {
     result[name] = mergeLivewireTypes(types)
   }
-  return result
+  return { data: result, sources }
 }
 
 const BUILTIN_TYPE_NAMES = new Set([
