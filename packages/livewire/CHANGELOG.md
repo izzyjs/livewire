@@ -1,5 +1,15 @@
 # adonisjs-livewire
 
+## 2.6.0
+
+### Minor Changes
+
+- [#40](https://github.com/izzyjs/livewire/pull/40) [`9ec8e6a`](https://github.com/izzyjs/livewire/commit/9ec8e6acb4d39151650b582f275c081109d69075) Thanks [@lncitador](https://github.com/lncitador)! - Editor support: locals passed to `this.view.render(view, locals)` in `render()` are inferred again, and only add names. A property, method or `@computed()` keeps its own type and go-to even when `render()` passes a local with that name; a local of another type is reported by the codegen and shown as deprecated in the template. Each render call is a case of a union, with literal `screen: 'ok'` / `failed: true` values kept, so templates narrow on them. The contract gains `renderLocals` and `localConflicts`.
+
+### Patch Changes
+
+- [#41](https://github.com/izzyjs/livewire/pull/41) [`87502cd`](https://github.com/izzyjs/livewire/commit/87502cdb699ce035989563c74dd4b1d9abb2424d) Thanks [@lncitador](https://github.com/lncitador)! - `Livewire.test()` runs the features' render hooks around each render, as a real request does: a `@computed()` value is shared with the template (it rendered as the method before), and render callbacks see the HTML. Each action also starts with fresh `@computed()` values, as each real request builds a new component.
+
 ## 2.5.1
 
 ### Patch Changes
