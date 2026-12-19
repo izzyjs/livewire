@@ -18,6 +18,7 @@ import { type TestsValidation } from '../support_validation/tests_validation.js'
 import { type TestsRedirects } from '../support_redirects/tests_redirects.js'
 import edge from 'edge.js'
 import { renderTemplate } from '../../request_handler.js'
+import Computed from '../support_computed/computed.js'
 import { type TestsEvents } from '../support_events/tests_events.js'
 import { type TestsJs } from '../support_js_evaluation/tests_js.js'
 
@@ -469,8 +470,25 @@ export class BaseTestable extends Macroable {
     component: Component,
     componentContext: ComponentContext
   ): Promise<void> {
+    // The "render" hooks, as RequestHandler.render() runs them: features share what the template reads (a
+    // @computed() value) before the render, and their callbacks see the HTML after it
+    const finish: unknown[] = []
+    for (const feature of this.#features) {
+      feature.setComponent(component)
+      feature.setApp(this.#app)
+      finish.push(await feature.callRender(component.view, []))
+    }
+
     // Same rule as a real request: Edge output is never compiled again
     let html = await renderTemplate(component, '', this.#getComponentState(component))
+
+    for (const callback of finish) {
+      if (typeof callback === 'function') {
+        await callback(html, (newHtml: string) => {
+          html = newHtml
+        })
+      }
+    }
 
     // Production builds a fresh ComponentContext per request, so `effects` always
     // starts empty before dehydrate runs. BaseTestable reuses one #componentContext
@@ -510,6 +528,11 @@ export class BaseTestable extends Macroable {
     const effects = componentContext.effects
 
     this.state.update(snapshot, effects, html)
+
+    // a real request ends here and the next one builds a new component: its @computed() values start over
+    for (const decorator of component.getDecorators()) {
+      if (decorator instanceof Computed) decorator.endRequest()
+    }
   }
 
   /**
