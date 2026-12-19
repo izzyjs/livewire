@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import ts from 'typescript'
 import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
 import plugin, {
@@ -134,10 +135,7 @@ test.group('Edge language server plug-in', () => {
     assert.isFalse(livewireDirectives.isHiddenMethod?.('increment'))
   })
 
-  test('@computed() methods read as their awaited value; render() data is not inferred', async ({
-    assert,
-    fs,
-  }) => {
+  test('@computed() methods read as their awaited value', async ({ assert, fs }) => {
     await fs.create('start/routes.ts', '')
     await fs.create(
       'app/livewire/banners.ts',
@@ -175,14 +173,19 @@ test.group('Edge language server plug-in', () => {
       items: { method: 'items', line: 6, column: 9 },
       total: { method: 'count', line: 10, column: 3 },
     })
-    // the template declares what render() passes (`@ts export interface Props`): nothing is inferred from it
-    assert.notProperty(manifest.components.banners, 'renderData')
+    assert.deepEqual(manifest.components.banners.renderLocals, [
+      { extra: { text: 'number', kind: 'known', line: 14, column: 51 } },
+    ])
 
     const contribution = plugin.activate({ root, outDir: join(root, 'node_modules/.edge-lsp') })
     const [typings] = contribution?.emit?.() ?? []
     const instance = 'InstanceType<typeof import("../../app/livewire/banners.js").default>'
 
     assert.include(typings.content, `"banners": Omit<${instance}, "items" | "total"> & {`)
+    assert.include(
+      typings.content,
+      '      // @source ../../app/livewire/banners.ts:14:51\n      "extra": number'
+    )
     // go-to on a computed name lands on its method (edge-volar follows `// @source`)
     assert.include(
       typings.content,
@@ -193,5 +196,99 @@ test.group('Edge language server plug-in', () => {
       `    // @source ../../app/livewire/banners.ts:10:3\n    "total": Awaited<ReturnType<${instance}["count"]>>`
     )
     assert.include(typings.content, '"banners": Pick<LivewireState["banners"], "section">')
+  }).timeout(60_000)
+
+  test('render() locals add names; the component keeps its own, and calls form a union', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create('start/routes.ts', '')
+    await fs.create(
+      'app/livewire/report.ts',
+      [
+        'const computed = (_?: unknown) => (..._args: unknown[]) => {}',
+        'export default class Report {',
+        '  status: string = ""',
+        '  mode: "a" | "b" = "a"',
+        '  section: string = "main"',
+        '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
+        '  @computed()',
+        '  async options() {',
+        '    return ["a"]',
+        '  }',
+        '  async render() {',
+        '    if (this.status === "x") return this.view.render("livewire/report", { screen: "missing" })',
+        '    return this.view.render("livewire/report", {',
+        '      screen: "ok",',
+        '      rows: [1, 2],',
+        '      status: this.status,',
+        '      mode: "b",',
+        '      section: { slug: "a" },',
+        '    })',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    )
+    await fs.create('resources/views/livewire/report.edge', '{{ status }}')
+    await generateLivewireContract({
+      appRoot: fs.baseUrl,
+      classNamespace: 'app/livewire',
+      viewNamespace: 'resources/views/livewire',
+      routesFile: fileURLToPath(new URL('start/routes.ts', fs.baseUrl)),
+    })
+
+    const root = fileURLToPath(fs.baseUrl)
+    const report = JSON.parse(await readFile(join(root, MANIFEST), 'utf8')).components.report
+    // `status: this.status` is the component's own: not a local, no conflict
+    assert.deepEqual(report.renderLocals, [
+      { screen: { text: '"missing"', kind: 'known', line: 12, column: 75 } },
+      {
+        rows: { text: 'number[]', kind: 'known', line: 15, column: 7 },
+        screen: { text: '"ok"', kind: 'known', line: 14, column: 7 },
+      },
+    ])
+    assert.deepEqual(Object.keys(report.localConflicts), ['section'])
+    assert.include(report.localConflicts.section, {
+      line: 18,
+      column: 7,
+      memberType: 'string',
+    })
+
+    const outDir = join(root, 'node_modules/.edge-lsp')
+    const [typings] = plugin.activate({ root, outDir })?.emit?.() ?? []
+    await mkdir(outDir, { recursive: true })
+    await writeFile(join(outDir, typings.path), typings.content)
+    assert.include(typings.content, '/** @deprecated render() passes `section`')
+
+    // what a template sees: the component's names keep their types, the union narrows on `screen`
+    const check = join(root, 'check.ts')
+    await writeFile(
+      check,
+      [
+        '/// <reference path="./node_modules/.edge-lsp/livewire.d.ts" />',
+        'export function template(state: LivewireState["report"]) {',
+        '  const { screen, rows, status, section, options } = state',
+        '  const s: string = status',
+        '  const o: string[] = options',
+        '  const c: string = section',
+        '  if (screen === "ok") rows.map((n) => n.toFixed())',
+        '  return [s, o, c]',
+        '}',
+        '',
+      ].join('\n')
+    )
+    const program = ts.createProgram([check], {
+      strict: true,
+      noEmit: true,
+      experimentalDecorators: true,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+    })
+    const errors = ts
+      .getPreEmitDiagnostics(program)
+      .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
+    assert.deepEqual(errors, [])
   }).timeout(60_000)
 })
