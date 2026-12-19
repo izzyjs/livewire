@@ -115,6 +115,12 @@ export default class Computed extends Decorator {
     }
   }
 
+  /** The request is over: the next one computes again (persisted and app caches stay). */
+  endRequest(): void {
+    this.requestCachedValue = undefined
+    this.requestCachedPromise = undefined
+  }
+
   /** Bust cache (local request, persisted, and app cache). */
   async clearCache(): Promise<void> {
     this.requestCachedValue = undefined

@@ -128,9 +128,11 @@ class MountParamsComponent extends Component {
  * Component whose template reads @computed() values in @if, @elseif and mustaches
  */
 class ComputedComponent extends Component {
+  name = 'Ada'
+
   @computed()
   async detail() {
-    return { screen: 'ok' as const, item: { name: 'Ada' } }
+    return { screen: 'ok' as const, item: { name: this.name } }
   }
 
   async render() {
@@ -247,6 +249,10 @@ test.group('Support Testing Feature', (group) => {
     const html = computedTestable.html()
     assert.include(html, 'name:Ada')
     assert.notInclude(html, 'missing')
+
+    // the next action is a new request: the computed value follows the state
+    await computedTestable.set('name', 'Grace')
+    assert.include(computedTestable.html(), 'name:Grace')
   })
 
   test('should create testable instance', async ({ assert, cleanup }) => {

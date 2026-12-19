@@ -18,6 +18,7 @@ import { type TestsValidation } from '../support_validation/tests_validation.js'
 import { type TestsRedirects } from '../support_redirects/tests_redirects.js'
 import edge from 'edge.js'
 import { renderTemplate } from '../../request_handler.js'
+import Computed from '../support_computed/computed.js'
 import { type TestsEvents } from '../support_events/tests_events.js'
 import { type TestsJs } from '../support_js_evaluation/tests_js.js'
 
@@ -527,6 +528,11 @@ export class BaseTestable extends Macroable {
     const effects = componentContext.effects
 
     this.state.update(snapshot, effects, html)
+
+    // a real request ends here and the next one builds a new component: its @computed() values start over
+    for (const decorator of component.getDecorators()) {
+      if (decorator instanceof Computed) decorator.endRequest()
+    }
   }
 
   /**
