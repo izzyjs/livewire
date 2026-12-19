@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.4.4
+
+### Patch Changes
+
+- [#34](https://github.com/izzyjs/livewire/pull/34) [`8070c3d`](https://github.com/izzyjs/livewire/commit/8070c3d26fb472dc2867fa9f3f71a672ba1540d1) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server: go-to-definition on a template variable that comes from `render()` data lands on the key in `this.view.render(view, data)` instead of on the generated typings. The contract records where each key is written (`renderDataSource`) and the plug-in emits it as a `// @source` comment, which edge-volar 0.1.5 follows.
+
 ## 2.4.3
 
 ### Patch Changes
