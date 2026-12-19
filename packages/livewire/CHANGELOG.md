@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.4.3
+
+### Patch Changes
+
+- [#32](https://github.com/izzyjs/livewire/pull/32) [`97c938f`](https://github.com/izzyjs/livewire/commit/97c938fb54cf01564246a3ae23fb1299d7561ccf) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server: a `render()` key only some branches pass is typed as present again. Templates guard those keys with a discriminant the branches also pass (`screen: 'ok'` vs `screen: 'missing'`), which the generated code cannot narrow on, so 2.4.2's `| undefined` reported every guarded use.
+
 ## 2.4.2
 
 ### Patch Changes
