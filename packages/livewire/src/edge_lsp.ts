@@ -194,29 +194,27 @@ function componentType(component: ComponentContract, root: string, outDir: strin
 }
 
 /**
- * The template state type of a component: its class/SFC members merged with any extra data passed to
- * `this.view.render(..., data)` inside `render()` (with `renderData` overriding same-named class fields).
+ * The template state type of a component: its members, with each `@computed()` method read as its awaited value
+ * (the Edge plugin awaits computed names in the template). What `render()` passes besides is declared by the
+ * template itself (`@ts export interface Props`), which edge-volar adds to this state.
  */
 function stateType(component: ComponentContract, root: string, outDir: string): string {
   const base = componentType(component, root, outDir)
-  const renderEntries = Object.entries(component.renderData ?? {})
-  if (renderEntries.length === 0) {
+  const computed = Object.entries(component.computed ?? {})
+  if (computed.length === 0 || component.source.endsWith('.edge')) {
     return base
   }
 
-  const typeOf = (type: { text: string; kind: string }) =>
-    type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
-  const keys = renderEntries.map(([name]) => JSON.stringify(name)).join(' | ')
-  // `// @source file:line:col` above a key sends the editor's go-to to where render() writes it (edge-volar)
+  // `// @source file:line:col` above a name sends the editor's go-to to the method (edge-volar)
   const sourceFile = path
     .relative(outDir, path.join(root, component.source))
     .split(path.sep)
     .join('/')
-  const fields = renderEntries.map(([name, type]) => {
-    const at = component.renderDataSource?.[name]
-    const source = at ? `    // @source ${sourceFile}:${at.line}:${at.column}\n` : ''
-    return `${source}    ${JSON.stringify(name)}: ${typeOf(type)}`
-  })
+  const keys = computed.map(([name]) => JSON.stringify(name)).join(' | ')
+  const fields = computed.map(
+    ([name, { method, line, column }]) =>
+      `    // @source ${sourceFile}:${line}:${column}\n    ${JSON.stringify(name)}: Awaited<ReturnType<${base}[${JSON.stringify(method)}]>>`
+  )
   return `Omit<${base}, ${keys}> & {\n${fields.join('\n')}\n  }`
 }
 
@@ -235,10 +233,7 @@ const plugin: EdgePlugin = {
     const components = () =>
       Object.values(read()?.components ?? {}).filter(
         (c) =>
-          Boolean(c.view) ||
-          Object.keys(c.props).length > 0 ||
-          Object.keys(c.methods).length > 0 ||
-          Object.keys(c.renderData ?? {}).length > 0
+          Boolean(c.view) || Object.keys(c.props).length > 0 || Object.keys(c.methods).length > 0
       )
 
     return {
@@ -261,11 +256,7 @@ const plugin: EdgePlugin = {
         const props = components().map((c) => {
           const names = Object.keys(c.props).map((name) => JSON.stringify(name))
           const picked = names.length ? names.join(' | ') : 'never'
-          const source =
-            Object.keys(c.renderData ?? {}).length > 0
-              ? componentType(c, root, outDir)
-              : `LivewireState[${JSON.stringify(c.name)}]`
-          return `  ${JSON.stringify(c.name)}: Pick<${source}, ${picked}>`
+          return `  ${JSON.stringify(c.name)}: Pick<LivewireState[${JSON.stringify(c.name)}], ${picked}>`
         })
         return [
           {

@@ -134,7 +134,7 @@ test.group('Edge language server plug-in', () => {
     assert.isFalse(livewireDirectives.isHiddenMethod?.('increment'))
   })
 
-  test('render() view data merges into the template state and overrides class fields', async ({
+  test('@computed() methods read as their awaited value; render() data is not inferred', async ({
     assert,
     fs,
   }) => {
@@ -142,21 +142,26 @@ test.group('Edge language server plug-in', () => {
     await fs.create(
       'app/livewire/banners.ts',
       [
+        'const computed = (_?: unknown) => (..._args: unknown[]) => {}',
         'export default class Banners {',
         '  section: string = "main"',
         '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
+        '  @computed()',
+        '  async items() {',
+        '    return [{ id: 1, title: "a" }]',
+        '  }',
+        '  @computed("total")',
+        '  count() {',
+        '    return 1',
+        '  }',
         '  async render() {',
-        '    const items: { id: number; title: string }[] = []',
-        '    return this.view.render("livewire/banners", {',
-        '      section: { slug: this.section, label: "Main" },',
-        '      items,',
-        '    })',
+        '    return this.view.render("livewire/banners", { extra: 1 })',
         '  }',
         '}',
         '',
       ].join('\n')
     )
-    await fs.create('resources/views/livewire/banners.edge', '{{ section.slug }}')
+    await fs.create('resources/views/livewire/banners.edge', '{{ items.length }}')
     await generateLivewireContract({
       appRoot: fs.baseUrl,
       classNamespace: 'app/livewire',
@@ -165,69 +170,28 @@ test.group('Edge language server plug-in', () => {
     })
 
     const root = fileURLToPath(fs.baseUrl)
+    const manifest = JSON.parse(await readFile(join(root, MANIFEST), 'utf8'))
+    assert.deepEqual(manifest.components.banners.computed, {
+      items: { method: 'items', line: 6, column: 9 },
+      total: { method: 'count', line: 10, column: 3 },
+    })
+    // the template declares what render() passes (`@ts export interface Props`): nothing is inferred from it
+    assert.notProperty(manifest.components.banners, 'renderData')
+
     const contribution = plugin.activate({ root, outDir: join(root, 'node_modules/.edge-lsp') })
     const [typings] = contribution?.emit?.() ?? []
+    const instance = 'InstanceType<typeof import("../../app/livewire/banners.js").default>'
 
+    assert.include(typings.content, `"banners": Omit<${instance}, "items" | "total"> & {`)
+    // go-to on a computed name lands on its method (edge-volar follows `// @source`)
     assert.include(
       typings.content,
-      '"banners": Omit<InstanceType<typeof import("../../app/livewire/banners.js").default>, "items" | "section"> & {'
-    )
-    assert.include(typings.content, '"items": { id: number; title: string }[]')
-    assert.include(typings.content, '"section": { slug: string; label: string }')
-    // go-to on a render() key lands where render() writes it (edge-volar follows `// @source`)
-    assert.include(
-      typings.content,
-      '    // @source ../../app/livewire/banners.ts:7:7\n    "section":'
+      `    // @source ../../app/livewire/banners.ts:6:9\n    "items": Awaited<ReturnType<${instance}["items"]>>`
     )
     assert.include(
       typings.content,
-      '    // @source ../../app/livewire/banners.ts:8:7\n    "items":'
+      `    // @source ../../app/livewire/banners.ts:10:3\n    "total": Awaited<ReturnType<${instance}["count"]>>`
     )
-    // LivewireProps keeps the class prop type (string), not the render() override
-    assert.include(
-      typings.content,
-      '"banners": Pick<InstanceType<typeof import("../../app/livewire/banners.js").default>, "section">'
-    )
-  }).timeout(60_000)
-
-  test('render() data comes only from view.render, and a key some branches skip stays present', async ({
-    assert,
-    fs,
-  }) => {
-    await fs.create('start/routes.ts', '')
-    await fs.create(
-      'app/livewire/report.ts',
-      [
-        'export default class Report {',
-        '  filter: string = "all"',
-        '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
-        '  private renderer = { render: (_template: string, _data: { filter: number }) => "" }',
-        '  async render() {',
-        '    this.renderer.render("pdf", { filter: 1 })',
-        '    if (this.filter === "all") {',
-        '      return this.view.render("livewire/report", { total: 1, rows: [] as string[] })',
-        '    }',
-        '    return this.view.render("livewire/report", { rows: ["a"] })',
-        '  }',
-        '}',
-        '',
-      ].join('\n')
-    )
-    await fs.create('resources/views/livewire/report.edge', '{{ rows.length }}')
-    await generateLivewireContract({
-      appRoot: fs.baseUrl,
-      classNamespace: 'app/livewire',
-      viewNamespace: 'resources/views/livewire',
-      routesFile: fileURLToPath(new URL('start/routes.ts', fs.baseUrl)),
-    })
-
-    const manifest = JSON.parse(await readFile(join(fileURLToPath(fs.baseUrl), MANIFEST), 'utf8'))
-    const renderData = manifest.components.report.renderData
-
-    // the renderer's own render() call is not template data: the class field `filter` keeps its type
-    assert.notProperty(renderData, 'filter')
-    assert.deepEqual(renderData.rows, { text: 'string[]', kind: 'known' })
-    // templates guard such keys with a discriminant; | undefined would flag every guarded use
-    assert.deepEqual(renderData.total, { text: 'number', kind: 'known' })
+    assert.include(typings.content, '"banners": Pick<LivewireState["banners"], "section">')
   }).timeout(60_000)
 })
