@@ -4,6 +4,7 @@ import { Component } from '../../src/component.js'
 import { Testable } from '../../src/features/support_testing/testable.js'
 import { setupApp } from '../helpers.js'
 import vine from '@vinejs/vine'
+import { computed } from '../../src/decorators/index.js'
 
 /**
  * Test component for testing feature
@@ -123,6 +124,30 @@ class MountParamsComponent extends Component {
   }
 }
 
+/**
+ * Component whose template reads @computed() values in @if, @elseif and mustaches
+ */
+class ComputedComponent extends Component {
+  @computed()
+  async detail() {
+    return { screen: 'ok' as const, item: { name: 'Ada' } }
+  }
+
+  async render() {
+    return this.view.renderRaw(
+      [
+        '<div>',
+        "@if(detail.screen === 'missing')",
+        '  missing',
+        '@else',
+        '  name:{{ detail.item.name }}',
+        '@end',
+        '</div>',
+      ].join('\n')
+    )
+  }
+}
+
 test.group('Support Testing Feature', (group) => {
   let testable: Testable
 
@@ -207,6 +232,21 @@ test.group('Support Testing Feature', (group) => {
       app.terminate()
       testable = null as any
     }
+  })
+
+  test('renders @computed() values like a real request', async ({ assert }) => {
+    const instance = testable.instance()
+    const computedTestable = new Testable(
+      ComputedComponent,
+      instance.app,
+      (instance as any).router,
+      instance.ctx
+    )
+
+    await computedTestable.mount()
+    const html = computedTestable.html()
+    assert.include(html, 'name:Ada')
+    assert.notInclude(html, 'missing')
   })
 
   test('should create testable instance', async ({ assert, cleanup }) => {

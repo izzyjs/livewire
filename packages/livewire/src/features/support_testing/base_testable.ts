@@ -469,8 +469,25 @@ export class BaseTestable extends Macroable {
     component: Component,
     componentContext: ComponentContext
   ): Promise<void> {
+    // The "render" hooks, as RequestHandler.render() runs them: features share what the template reads (a
+    // @computed() value) before the render, and their callbacks see the HTML after it
+    const finish: unknown[] = []
+    for (const feature of this.#features) {
+      feature.setComponent(component)
+      feature.setApp(this.#app)
+      finish.push(await feature.callRender(component.view, []))
+    }
+
     // Same rule as a real request: Edge output is never compiled again
     let html = await renderTemplate(component, '', this.#getComponentState(component))
+
+    for (const callback of finish) {
+      if (typeof callback === 'function') {
+        await callback(html, (newHtml: string) => {
+          html = newHtml
+        })
+      }
+    }
 
     // Production builds a fresh ComponentContext per request, so `effects` always
     // starts empty before dehydrate runs. BaseTestable reuses one #componentContext
