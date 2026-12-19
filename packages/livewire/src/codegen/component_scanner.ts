@@ -422,7 +422,6 @@ function scanRenderData(
   if (!method.body) return {}
 
   const collected = new Map<string, LivewireType[]>()
-  let renderCalls = 0
 
   const visit = (node: ts.Node) => {
     // `this.view.render(view, data)` / `view.render(view, data)`: another object's render() is not the template's data
@@ -435,7 +434,6 @@ function scanRenderData(
         callee.expression.name.text === 'view') ||
         (ts.isIdentifier(callee.expression) && callee.expression.text === 'view'))
     if (isViewRender && ts.isCallExpression(node) && node.arguments.length >= 2) {
-      renderCalls++
       const dataArg = node.arguments[1]
       const dataType = checker.getTypeAtLocation(dataArg)
       for (const prop of checker.getPropertiesOfType(dataType)) {
@@ -455,12 +453,12 @@ function scanRenderData(
 
   ts.forEachChild(method.body, visit)
 
+  // A key only some branches pass stays typed as present: templates guard those keys with a discriminant the
+  // branches also pass (`screen: 'ok'` vs `screen: 'missing'`), and the hoisted bindings of the generated code
+  // (one `const { key } = __state` per name) cannot narrow on it, so `| undefined` reported every guarded use.
   const result: Record<string, LivewireType> = {}
   for (const [name, types] of collected) {
-    const merged = mergeLivewireTypes(types)
-    // a key only some branches pass may be missing when the template renders
-    const missingSometimes = types.length < renderCalls && merged.kind === 'known'
-    result[name] = missingSometimes ? { text: `${merged.text} | undefined`, kind: 'known' } : merged
+    result[name] = mergeLivewireTypes(types)
   }
   return result
 }
