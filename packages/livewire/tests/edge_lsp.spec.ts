@@ -181,7 +181,7 @@ test.group('Edge language server plug-in', () => {
     )
   }).timeout(60_000)
 
-  test('render() data comes only from view.render, and a key some branches skip may be undefined', async ({
+  test('render() data comes only from view.render, and a key some branches skip stays present', async ({
     assert,
     fs,
   }) => {
@@ -218,6 +218,7 @@ test.group('Edge language server plug-in', () => {
     // the renderer's own render() call is not template data: the class field `filter` keeps its type
     assert.notProperty(renderData, 'filter')
     assert.deepEqual(renderData.rows, { text: 'string[]', kind: 'known' })
-    assert.deepEqual(renderData.total, { text: 'number | undefined', kind: 'known' })
+    // templates guard such keys with a discriminant; | undefined would flag every guarded use
+    assert.deepEqual(renderData.total, { text: 'number', kind: 'known' })
   }).timeout(60_000)
 })
