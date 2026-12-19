@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.5.0
+
+### Minor Changes
+
+- [#36](https://github.com/izzyjs/livewire/pull/36) [`c6874a0`](https://github.com/izzyjs/livewire/commit/c6874a00aa051bf20b6eca6b88f3c4ad5e2cc5ed) Thanks [@lncitador](https://github.com/lncitador)! - Editor support: `@computed()` methods are typed in templates as their awaited value, and go-to opens the method. What `render()` passes to `this.view.render(view, data)` is no longer inferred into the template: the template declares it with `{{-- @ts export interface Props {...} --}}` (edge-volar 0.2), and `edge-volar-adonis` checks the render call against it. The contract drops `renderData` and `renderDataSource` and gains `computed`.
+
 ## 2.4.4
 
 ### Patch Changes
