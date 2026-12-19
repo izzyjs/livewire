@@ -11,13 +11,11 @@ export type ComponentContract = {
   props: Record<string, LivewireType>
   methods: Record<string, LivewireType[]>
   events: Record<string, LivewireType>
-  /** Extra template variables passed in `this.view.render(..., data)` inside `render()`. */
-  renderData?: Record<string, LivewireType>
   /**
-   * Where each `renderData` key is written in `source` (1-based line and column), for editor go-to: the first
-   * `this.view.render(view, data)` that passes it.
+   * `@computed()` methods by template name: the template reads the awaited value (the Edge plugin adds the await).
+   * `line`/`column` (1-based) locate the method in `source`, for editor go-to.
    */
-  renderDataSource?: Record<string, { line: number; column: number }>
+  computed?: Record<string, { method: string; line: number; column: number }>
 }
 
 export type LivewireManifest = {

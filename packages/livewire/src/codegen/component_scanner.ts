@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { dirname, extname, relative, resolve, sep } from 'node:path'
+import { extname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { extractComponentParts } from '../utils/component.js'
 import type { ComponentContract, LivewireType } from './types.js'
@@ -37,8 +37,7 @@ export async function scanComponent(
   const props: Record<string, LivewireType> = {}
   const methods: Record<string, LivewireType[]> = {}
   const events: Record<string, LivewireType> = {}
-  let renderData: Record<string, LivewireType> = {}
-  let renderDataSource: Record<string, { line: number; column: number }> = {}
+  const computed: NonNullable<ComponentContract['computed']> = {}
 
   for (const member of component.members) {
     if (!isPublicInstanceMember(member)) {
@@ -55,12 +54,10 @@ export async function scanComponent(
     }
 
     const methodName = member.name.text
-    if (methodName === 'render') {
-      ;({ data: renderData, sources: renderDataSource } = scanRenderData(
-        member,
-        checker,
-        sourceUnit
-      ))
+    const computedName = computedNameOf(member)
+    if (computedName) {
+      const at = sourceUnit.getLineAndCharacterOfPosition(member.name.getStart(sourceUnit))
+      computed[computedName] = { method: methodName, line: at.line + 1, column: at.character + 1 }
     }
 
     if (LIFECYCLE_METHODS.has(methodName)) {
@@ -87,11 +84,8 @@ export async function scanComponent(
     events: sortRecord(events),
   }
 
-  if (Object.keys(renderData).length > 0) {
-    contract.renderData = sortRecord(renderData)
-    if (Object.keys(renderDataSource).length > 0) {
-      contract.renderDataSource = sortRecord(renderDataSource)
-    }
+  if (Object.keys(computed).length > 0) {
+    contract.computed = sortRecord(computed)
   }
 
   return contract
@@ -161,6 +155,38 @@ function listenerEventName(method: ts.MethodDeclaration): string | undefined {
     if (ts.isStringLiteral(eventName) || ts.isNoSubstitutionTemplateLiteral(eventName)) {
       return eventName.text
     }
+  }
+}
+
+/** The template name of a `@computed()` method: its own name, or `@computed('name')` / `@computed({ name })` */
+function computedNameOf(method: ts.MethodDeclaration): string | undefined {
+  for (const decorator of ts.getDecorators(method) ?? []) {
+    const call = decorator.expression
+    if (
+      !ts.isCallExpression(call) ||
+      !ts.isIdentifier(call.expression) ||
+      call.expression.text !== 'computed'
+    ) {
+      continue
+    }
+
+    const [first] = call.arguments
+    if (first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
+      return first.text
+    }
+    if (first && ts.isObjectLiteralExpression(first)) {
+      for (const property of first.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          ts.isIdentifier(property.name) &&
+          property.name.text === 'name' &&
+          ts.isStringLiteral(property.initializer)
+        ) {
+          return property.initializer.text
+        }
+      }
+    }
+    return ts.isIdentifier(method.name) ? method.name.text : undefined
   }
 }
 
@@ -418,74 +444,6 @@ function emptyContract(sourceFile: string, name: string, appRoot?: string): Comp
   return { name, source: normalizedSource(sourceFile, appRoot), props: {}, methods: {}, events: {} }
 }
 
-/**
- * Extracts template variables passed to `this.view.render(view, data)` inside a component's `render()` method.
- * When `render()` has multiple return branches, each property's types are merged across branches.
- */
-function scanRenderData(
-  method: ts.MethodDeclaration,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile
-): {
-  data: Record<string, LivewireType>
-  sources: Record<string, { line: number; column: number }>
-} {
-  const sources: Record<string, { line: number; column: number }> = {}
-  if (!method.body) return { data: {}, sources }
-
-  const collected = new Map<string, LivewireType[]>()
-
-  const visit = (node: ts.Node) => {
-    // `this.view.render(view, data)` / `view.render(view, data)`: another object's render() is not the template's data
-    const callee = ts.isCallExpression(node) ? node.expression : undefined
-    const isViewRender =
-      callee !== undefined &&
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'render' &&
-      ((ts.isPropertyAccessExpression(callee.expression) &&
-        callee.expression.name.text === 'view') ||
-        (ts.isIdentifier(callee.expression) && callee.expression.text === 'view'))
-    if (isViewRender && ts.isCallExpression(node) && node.arguments.length >= 2) {
-      const dataArg = node.arguments[1]
-      const dataType = checker.getTypeAtLocation(dataArg)
-      for (const prop of checker.getPropertiesOfType(dataType)) {
-        const propType = checker.getTypeOfSymbolAtLocation(prop, dataArg)
-        const serialized = serializeType(propType, checker, sourceFile)
-        // where the key is written: an object literal property in this file (a single-file component's code is a
-        // virtual file, so its positions would not match the .edge)
-        const declaration = prop.valueDeclaration ?? prop.declarations?.[0]
-        if (
-          !(prop.name in sources) &&
-          declaration?.getSourceFile() === sourceFile &&
-          !sourceFile.fileName.endsWith('.edge.ts')
-        ) {
-          const at = sourceFile.getLineAndCharacterOfPosition(declaration.getStart(sourceFile))
-          sources[prop.name] = { line: at.line + 1, column: at.character + 1 }
-        }
-        const list = collected.get(prop.name) ?? []
-        list.push(serialized)
-        collected.set(prop.name, list)
-      }
-    }
-
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
-      return
-    }
-    ts.forEachChild(node, visit)
-  }
-
-  ts.forEachChild(method.body, visit)
-
-  // A key only some branches pass stays typed as present: templates guard those keys with a discriminant the
-  // branches also pass (`screen: 'ok'` vs `screen: 'missing'`), and the hoisted bindings of the generated code
-  // (one `const { key } = __state` per name) cannot narrow on it, so `| undefined` reported every guarded use.
-  const result: Record<string, LivewireType> = {}
-  for (const [name, types] of collected) {
-    result[name] = mergeLivewireTypes(types)
-  }
-  return { data: result, sources }
-}
-
 const BUILTIN_TYPE_NAMES = new Set([
   'Array',
   'ReadonlyArray',
@@ -547,57 +505,6 @@ const BUILTIN_TYPE_NAMES = new Set([
   'Capitalize',
   'Uncapitalize',
 ])
-
-function serializeType(
-  type: ts.Type,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile
-): LivewireType {
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
-    return unknownType()
-  }
-
-  const imported = portableImportedType(type, checker, sourceFile)
-  if (imported) {
-    return { text: normalizeTypeText(imported), kind: 'known' }
-  }
-
-  const node = checker.typeToTypeNode(type, undefined, ts.NodeBuilderFlags.NoTruncation)
-  const raw = node
-    ? printPortableType(node, sourceFile, { sanitizeUnresolved: true })
-    : checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation)
-  const normalized = normalizeTypeText(rebaseAbsoluteImports(raw, sourceFile))
-
-  if (!normalized || normalized === 'any' || normalized === 'unknown') {
-    return unknownType()
-  }
-
-  return { text: normalized, kind: 'known' }
-}
-
-/** Rewrites absolute paths emitted by TypeScript's typeToTypeNode inside `import("...")` to relative specifiers. */
-function rebaseAbsoluteImports(text: string, sourceFile: ts.SourceFile): string {
-  const fromDir = dirname(sourceFile.fileName)
-  return text.replace(/import\((["'])([^"']+)\1\)/g, (full, quote: string, spec: string) => {
-    if (!spec.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(spec)) {
-      return full
-    }
-    let rel = relative(fromDir, spec).split(sep).join('/')
-    if (!rel.startsWith('.')) rel = `./${rel}`
-    if (!/\.(?:[cm]?js|json)$/.test(rel)) {
-      rel = rel.replace(/\.d\.ts$/, '').replace(/\.(?:tsx?)$/, '') + '.js'
-    }
-    return `import(${quote}${rel}${quote})`
-  })
-}
-
-function mergeLivewireTypes(types: LivewireType[]): LivewireType {
-  const known = [...new Set(types.filter((t) => t.kind === 'known').map((t) => t.text))]
-  if (known.length === 0) return unknownType()
-  const nonEmpty = known.filter((t) => t !== 'never[]')
-  const final = nonEmpty.length > 0 ? nonEmpty : known
-  return { text: final.join(' | '), kind: 'known' }
-}
 
 function sortRecord<T>(record: Record<string, T>): Record<string, T> {
   return Object.fromEntries(

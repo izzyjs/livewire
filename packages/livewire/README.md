@@ -25,6 +25,18 @@ node ace configure @izzyjs/ui --stack=livewire
 
 With the [Edge language server](https://github.com/izzyjs/edge-volar) (the `Edge (Volar)` VS Code extension or `edge-volar-lsp`), Livewire templates are typed by their component: `{{ count }}` has the type of `Counter.count`, an unknown name is an error, Ctrl/Cmd+click opens the class, and `wire:click` / `wire:model` must name a method / a property, with completion for directives, members and magic actions.
 
+`@computed()` methods read as their value (`{{ posts.length }}`, go-to opens the method). Anything else `render()` hands the template is declared by the template, and `this.view.render(view, data)` is checked against it (with `edge-volar-adonis`):
+
+```edge
+{{-- @ts
+export interface Props {
+  pager: { currentPage: number; lastPage: number }
+}
+--}}
+```
+
+Props may not repeat a property or computed name: those are in the template already.
+
 `<livewire:counter :count="5" />` and `@livewire('counter', {...})` are checked too: the component must exist, and an attribute named like one of its public props must have that prop's type.
 
 Nothing to configure: the server finds this package through its `edgeLsp` field and reads the contract the codegen writes to `.adonisjs/livewire/components.json` (`node ace serve`, `build` or `codegen`).
