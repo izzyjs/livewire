@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { extname, relative, resolve, sep } from 'node:path'
+import { dirname, extname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { extractComponentParts } from '../utils/component.js'
 import type { ComponentContract, LivewireType } from './types.js'
@@ -37,6 +37,7 @@ export async function scanComponent(
   const props: Record<string, LivewireType> = {}
   const methods: Record<string, LivewireType[]> = {}
   const events: Record<string, LivewireType> = {}
+  let renderData: Record<string, LivewireType> = {}
 
   for (const member of component.members) {
     if (!isPublicInstanceMember(member)) {
@@ -53,6 +54,10 @@ export async function scanComponent(
     }
 
     const methodName = member.name.text
+    if (methodName === 'render') {
+      renderData = scanRenderData(member, checker, sourceUnit)
+    }
+
     if (LIFECYCLE_METHODS.has(methodName)) {
       continue
     }
@@ -69,13 +74,19 @@ export async function scanComponent(
     }
   }
 
-  return {
+  const contract: ComponentContract = {
     name,
     source: normalizedSource(sourceFile, options.appRoot),
     props: sortRecord(props),
     methods: sortRecord(methods),
     events: sortRecord(events),
   }
+
+  if (Object.keys(renderData).length > 0) {
+    contract.renderData = sortRecord(renderData)
+  }
+
+  return contract
 }
 
 function createProgram(sourceFile: string, source: string, appRoot?: string): ts.Program {
@@ -172,11 +183,20 @@ function declaredTypeNode(node: ts.Node): ts.TypeNode | undefined {
   }
 }
 
-function printPortableType(typeNode: ts.TypeNode, sourceFile: ts.SourceFile): string {
+function printPortableType(
+  typeNode: ts.TypeNode,
+  sourceFile: ts.SourceFile,
+  options: { sanitizeUnresolved?: boolean } = {}
+): string {
   const imports = importedTypes(sourceFile)
   const aliases = new Map(
     sourceFile.statements
       .filter(ts.isTypeAliasDeclaration)
+      .map((declaration) => [declaration.name.text, declaration])
+  )
+  const interfaces = new Map(
+    sourceFile.statements
+      .filter(ts.isInterfaceDeclaration)
       .map((declaration) => [declaration.name.text, declaration])
   )
   const transformed = ts.transform(typeNode, [
@@ -220,6 +240,19 @@ function printPortableType(typeNode: ts.TypeNode, sourceFile: ts.SourceFile): st
             })
             const nextExpanding = new Set(expanding).add(name)
             return visitTypeNode(alias.type, aliasSubstitutions, nextExpanding)
+          }
+
+          const iface = interfaces.get(name)
+          if (options.sanitizeUnresolved && iface && !expanding.has(name)) {
+            const nextExpanding = new Set(expanding).add(name)
+            const members = iface.members.map(
+              (m) => visitType(m, substitutions, nextExpanding) as ts.TypeElement
+            )
+            return ts.factory.createTypeLiteralNode(members)
+          }
+
+          if (options.sanitizeUnresolved && !BUILTIN_TYPE_NAMES.has(name)) {
+            return ts.factory.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword)
           }
         }
 
@@ -375,6 +408,165 @@ function normalizedSource(sourceFile: string, appRoot?: string): string {
 
 function emptyContract(sourceFile: string, name: string, appRoot?: string): ComponentContract {
   return { name, source: normalizedSource(sourceFile, appRoot), props: {}, methods: {}, events: {} }
+}
+
+/**
+ * Extracts template variables passed to `this.view.render(view, data)` inside a component's `render()` method.
+ * When `render()` has multiple return branches, each property's types are merged across branches.
+ */
+function scanRenderData(
+  method: ts.MethodDeclaration,
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile
+): Record<string, LivewireType> {
+  if (!method.body) return {}
+
+  const collected = new Map<string, LivewireType[]>()
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'render' &&
+      node.arguments.length >= 2
+    ) {
+      const dataArg = node.arguments[1]
+      const dataType = checker.getTypeAtLocation(dataArg)
+      for (const prop of checker.getPropertiesOfType(dataType)) {
+        const propType = checker.getTypeOfSymbolAtLocation(prop, dataArg)
+        const serialized = serializeType(propType, checker, sourceFile)
+        const list = collected.get(prop.name) ?? []
+        list.push(serialized)
+        collected.set(prop.name, list)
+      }
+    }
+
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  ts.forEachChild(method.body, visit)
+
+  const result: Record<string, LivewireType> = {}
+  for (const [name, types] of collected) {
+    result[name] = mergeLivewireTypes(types)
+  }
+  return result
+}
+
+const BUILTIN_TYPE_NAMES = new Set([
+  'Array',
+  'ReadonlyArray',
+  'Record',
+  'Partial',
+  'Required',
+  'Readonly',
+  'Pick',
+  'Omit',
+  'Exclude',
+  'Extract',
+  'NonNullable',
+  'Parameters',
+  'ConstructorParameters',
+  'ReturnType',
+  'InstanceType',
+  'Awaited',
+  'Promise',
+  'PromiseLike',
+  'Iterable',
+  'AsyncIterable',
+  'Iterator',
+  'AsyncIterator',
+  'Map',
+  'ReadonlyMap',
+  'Set',
+  'ReadonlySet',
+  'WeakMap',
+  'WeakSet',
+  'Date',
+  'RegExp',
+  'Error',
+  'URL',
+  'URLSearchParams',
+  'Uint8Array',
+  'Int8Array',
+  'Uint16Array',
+  'Int16Array',
+  'Uint32Array',
+  'Int32Array',
+  'Float32Array',
+  'Float64Array',
+  'ArrayBuffer',
+  'SharedArrayBuffer',
+  'Buffer',
+  'Blob',
+  'File',
+  'FormData',
+  'Headers',
+  'Request',
+  'Response',
+  'Function',
+  'Object',
+  'Symbol',
+  'BigInt',
+  'PropertyKey',
+  'Uppercase',
+  'Lowercase',
+  'Capitalize',
+  'Uncapitalize',
+])
+
+function serializeType(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile
+): LivewireType {
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+    return unknownType()
+  }
+
+  const imported = portableImportedType(type, checker, sourceFile)
+  if (imported) {
+    return { text: normalizeTypeText(imported), kind: 'known' }
+  }
+
+  const node = checker.typeToTypeNode(type, undefined, ts.NodeBuilderFlags.NoTruncation)
+  const raw = node
+    ? printPortableType(node, sourceFile, { sanitizeUnresolved: true })
+    : checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation)
+  const normalized = normalizeTypeText(rebaseAbsoluteImports(raw, sourceFile))
+
+  if (!normalized || normalized === 'any' || normalized === 'unknown') {
+    return unknownType()
+  }
+
+  return { text: normalized, kind: 'known' }
+}
+
+/** Rewrites absolute paths emitted by TypeScript's typeToTypeNode inside `import("...")` to relative specifiers. */
+function rebaseAbsoluteImports(text: string, sourceFile: ts.SourceFile): string {
+  const fromDir = dirname(sourceFile.fileName)
+  return text.replace(/import\((["'])([^"']+)\1\)/g, (full, quote: string, spec: string) => {
+    if (!spec.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(spec)) {
+      return full
+    }
+    let rel = relative(fromDir, spec).split(sep).join('/')
+    if (!rel.startsWith('.')) rel = `./${rel}`
+    if (!/\.(?:[cm]?js|json)$/.test(rel)) {
+      rel = rel.replace(/\.d\.ts$/, '').replace(/\.(?:tsx?)$/, '') + '.js'
+    }
+    return `import(${quote}${rel}${quote})`
+  })
+}
+
+function mergeLivewireTypes(types: LivewireType[]): LivewireType {
+  const known = [...new Set(types.filter((t) => t.kind === 'known').map((t) => t.text))]
+  if (known.length === 0) return unknownType()
+  const nonEmpty = known.filter((t) => t !== 'never[]')
+  const final = nonEmpty.length > 0 ? nonEmpty : known
+  return { text: final.join(' | '), kind: 'known' }
 }
 
 function sortRecord<T>(record: Record<string, T>): Record<string, T> {

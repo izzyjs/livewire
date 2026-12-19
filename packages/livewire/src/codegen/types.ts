@@ -11,6 +11,8 @@ export type ComponentContract = {
   props: Record<string, LivewireType>
   methods: Record<string, LivewireType[]>
   events: Record<string, LivewireType>
+  /** Extra template variables passed in `this.view.render(..., data)` inside `render()`. */
+  renderData?: Record<string, LivewireType>
 }
 
 export type LivewireManifest = {

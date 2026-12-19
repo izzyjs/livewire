@@ -152,12 +152,24 @@ function manifestReader(file: string) {
   }
 }
 
+/** Rewrites relative `import("./...")` specifiers from the component's folder to be relative to `outDir`. */
+function rebaseType(text: string, componentSource: string, root: string, outDir: string): string {
+  const importPath = (target: string) => {
+    const rel = path.relative(outDir, path.join(root, target)).split(path.sep).join('/')
+    return rel.startsWith('.') ? rel : `./${rel}`
+  }
+
+  return text.replace(/import\((["'])(\.[^"']*)\1\)/g, (_, quote: string, specifier: string) => {
+    const target = path.posix.join(path.posix.dirname(componentSource), specifier)
+    return `import(${quote}${importPath(target)}${quote})`
+  })
+}
+
 /**
- * The state type of a component, as TypeScript reads it from the emitted .d.ts. A class component points at the
- * class itself, so go-to-definition lands in the real file; a single-file component (its class lives inside the
- * .edge) gets the members the codegen read from it.
+ * The raw component type (class instance or SFC members), without extra `render()` data.
+ * Used as the base for both `LivewireProps` (mount attributes) and `LivewireState` (template scope).
  */
-function stateType(component: ComponentContract, root: string, outDir: string): string {
+function componentType(component: ComponentContract, root: string, outDir: string): string {
   const importPath = (target: string) => {
     const rel = path.relative(outDir, path.join(root, target)).split(path.sep).join('/')
     return rel.startsWith('.') ? rel : `./${rel}`
@@ -169,14 +181,8 @@ function stateType(component: ComponentContract, root: string, outDir: string): 
     return `InstanceType<typeof import(${JSON.stringify(specifier)}).default>`
   }
 
-  // relative imports inside the types were written from the component's folder
-  const rebase = (text: string) =>
-    text.replace(/import\((["'])(\.[^"']*)\1\)/g, (_, quote: string, specifier: string) => {
-      const target = path.posix.join(path.posix.dirname(component.source), specifier)
-      return `import(${quote}${importPath(target)}${quote})`
-    })
   const typeOf = (type: { text: string; kind: string }) =>
-    type.kind === 'known' ? rebase(type.text) : 'any'
+    type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
   const props = Object.entries(component.props).map(
     ([name, type]) => `${JSON.stringify(name)}: ${typeOf(type)}`
   )
@@ -185,6 +191,26 @@ function stateType(component: ComponentContract, root: string, outDir: string): 
       `${JSON.stringify(name)}(${params.map((type, i) => `arg${i}: ${typeOf(type)}`).join(', ')}): unknown`
   )
   return `{ ${[...props, ...methods].join('; ')} }`
+}
+
+/**
+ * The template state type of a component: its class/SFC members merged with any extra data passed to
+ * `this.view.render(..., data)` inside `render()` (with `renderData` overriding same-named class fields).
+ */
+function stateType(component: ComponentContract, root: string, outDir: string): string {
+  const base = componentType(component, root, outDir)
+  const renderEntries = Object.entries(component.renderData ?? {})
+  if (renderEntries.length === 0) {
+    return base
+  }
+
+  const typeOf = (type: { text: string; kind: string }) =>
+    type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
+  const keys = renderEntries.map(([name]) => JSON.stringify(name)).join(' | ')
+  const fields = renderEntries
+    .map(([name, type]) => `${JSON.stringify(name)}: ${typeOf(type)}`)
+    .join('; ')
+  return `Omit<${base}, ${keys}> & { ${fields} }`
 }
 
 const plugin: EdgePlugin = {
@@ -198,7 +224,15 @@ const plugin: EdgePlugin = {
       return undefined
     }
 
-    const components = () => Object.values(read()?.components ?? {})
+    // Skip non-component files under app/livewire (e.g. Form objects without a default export or view)
+    const components = () =>
+      Object.values(read()?.components ?? {}).filter(
+        (c) =>
+          Boolean(c.view) ||
+          Object.keys(c.props).length > 0 ||
+          Object.keys(c.methods).length > 0 ||
+          Object.keys(c.renderData ?? {}).length > 0
+      )
 
     return {
       watch: [MANIFEST],
@@ -220,7 +254,11 @@ const plugin: EdgePlugin = {
         const props = components().map((c) => {
           const names = Object.keys(c.props).map((name) => JSON.stringify(name))
           const picked = names.length ? names.join(' | ') : 'never'
-          return `  ${JSON.stringify(c.name)}: Pick<LivewireState[${JSON.stringify(c.name)}], ${picked}>`
+          const source =
+            Object.keys(c.renderData ?? {}).length > 0
+              ? componentType(c, root, outDir)
+              : `LivewireState[${JSON.stringify(c.name)}]`
+          return `  ${JSON.stringify(c.name)}: Pick<${source}, ${picked}>`
         })
         return [
           {

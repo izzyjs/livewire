@@ -133,4 +133,51 @@ test.group('Edge language server plug-in', () => {
     assert.isTrue(livewireDirectives.isHiddenMethod?.('mount'))
     assert.isFalse(livewireDirectives.isHiddenMethod?.('increment'))
   })
+
+  test('render() view data merges into the template state and overrides class fields', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create('start/routes.ts', '')
+    await fs.create(
+      'app/livewire/banners.ts',
+      [
+        'export default class Banners {',
+        '  section: string = "main"',
+        '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
+        '  async render() {',
+        '    const items: { id: number; title: string }[] = []',
+        '    return this.view.render("livewire/banners", {',
+        '      section: { slug: this.section, label: "Main" },',
+        '      items,',
+        '    })',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    )
+    await fs.create('resources/views/livewire/banners.edge', '{{ section.slug }}')
+    await generateLivewireContract({
+      appRoot: fs.baseUrl,
+      classNamespace: 'app/livewire',
+      viewNamespace: 'resources/views/livewire',
+      routesFile: fileURLToPath(new URL('start/routes.ts', fs.baseUrl)),
+    })
+
+    const root = fileURLToPath(fs.baseUrl)
+    const contribution = plugin.activate({ root, outDir: join(root, 'node_modules/.edge-lsp') })
+    const [typings] = contribution?.emit?.() ?? []
+
+    assert.include(
+      typings.content,
+      '"banners": Omit<InstanceType<typeof import("../../app/livewire/banners.js").default>, "items" | "section"> & {'
+    )
+    assert.include(typings.content, '"items": { id: number; title: string }[]')
+    assert.include(typings.content, '"section": { slug: string; label: string }')
+    // LivewireProps keeps the class prop type (string), not the render() override
+    assert.include(
+      typings.content,
+      '"banners": Pick<InstanceType<typeof import("../../app/livewire/banners.js").default>, "section">'
+    )
+  }).timeout(60_000)
 })
