@@ -422,14 +422,20 @@ function scanRenderData(
   if (!method.body) return {}
 
   const collected = new Map<string, LivewireType[]>()
+  let renderCalls = 0
 
   const visit = (node: ts.Node) => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'render' &&
-      node.arguments.length >= 2
-    ) {
+    // `this.view.render(view, data)` / `view.render(view, data)`: another object's render() is not the template's data
+    const callee = ts.isCallExpression(node) ? node.expression : undefined
+    const isViewRender =
+      callee !== undefined &&
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'render' &&
+      ((ts.isPropertyAccessExpression(callee.expression) &&
+        callee.expression.name.text === 'view') ||
+        (ts.isIdentifier(callee.expression) && callee.expression.text === 'view'))
+    if (isViewRender && ts.isCallExpression(node) && node.arguments.length >= 2) {
+      renderCalls++
       const dataArg = node.arguments[1]
       const dataType = checker.getTypeAtLocation(dataArg)
       for (const prop of checker.getPropertiesOfType(dataType)) {
@@ -451,7 +457,10 @@ function scanRenderData(
 
   const result: Record<string, LivewireType> = {}
   for (const [name, types] of collected) {
-    result[name] = mergeLivewireTypes(types)
+    const merged = mergeLivewireTypes(types)
+    // a key only some branches pass may be missing when the template renders
+    const missingSometimes = types.length < renderCalls && merged.kind === 'known'
+    result[name] = missingSometimes ? { text: `${merged.text} | undefined`, kind: 'known' } : merged
   }
   return result
 }

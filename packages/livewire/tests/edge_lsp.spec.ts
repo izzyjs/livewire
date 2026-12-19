@@ -180,4 +180,44 @@ test.group('Edge language server plug-in', () => {
       '"banners": Pick<InstanceType<typeof import("../../app/livewire/banners.js").default>, "section">'
     )
   }).timeout(60_000)
+
+  test('render() data comes only from view.render, and a key some branches skip may be undefined', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create('start/routes.ts', '')
+    await fs.create(
+      'app/livewire/report.ts',
+      [
+        'export default class Report {',
+        '  filter: string = "all"',
+        '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
+        '  private renderer = { render: (_template: string, _data: { filter: number }) => "" }',
+        '  async render() {',
+        '    this.renderer.render("pdf", { filter: 1 })',
+        '    if (this.filter === "all") {',
+        '      return this.view.render("livewire/report", { total: 1, rows: [] as string[] })',
+        '    }',
+        '    return this.view.render("livewire/report", { rows: ["a"] })',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    )
+    await fs.create('resources/views/livewire/report.edge', '{{ rows.length }}')
+    await generateLivewireContract({
+      appRoot: fs.baseUrl,
+      classNamespace: 'app/livewire',
+      viewNamespace: 'resources/views/livewire',
+      routesFile: fileURLToPath(new URL('start/routes.ts', fs.baseUrl)),
+    })
+
+    const manifest = JSON.parse(await readFile(join(fileURLToPath(fs.baseUrl), MANIFEST), 'utf8'))
+    const renderData = manifest.components.report.renderData
+
+    // the renderer's own render() call is not template data: the class field `filter` keeps its type
+    assert.notProperty(renderData, 'filter')
+    assert.deepEqual(renderData.rows, { text: 'string[]', kind: 'known' })
+    assert.deepEqual(renderData.total, { text: 'number | undefined', kind: 'known' })
+  }).timeout(60_000)
 })
