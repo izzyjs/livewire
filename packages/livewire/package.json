@@ -1,7 +1,7 @@
 {
   "name": "adonisjs-livewire",
   "description": "A front-end framework for AdonisJS",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "main": "build/providers/livewire_provider.js",
   "edgeLsp": "./build/src/edge_lsp.js",
   "type": "module",

@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.4.2
+
+### Patch Changes
+
+- [#30](https://github.com/izzyjs/livewire/pull/30) [`fb8ab1c`](https://github.com/izzyjs/livewire/commit/fb8ab1cbe1f70f75645b46ea51622447b0df6130) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server: `render()` data now comes only from `this.view.render(view, data)` (another object's `render(a, b)` no longer leaks into the template state and overrides class fields), and a key only some `render()` branches pass is typed `| undefined`.
+
 ## 2.4.1
 
 ### Patch Changes
