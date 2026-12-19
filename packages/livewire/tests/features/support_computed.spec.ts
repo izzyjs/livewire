@@ -10,7 +10,7 @@ import { livewireContext } from '../../src/store.js'
 import { Edge } from 'edge.js'
 import { computed } from '../../src/decorators/index.js'
 import { LivewireFactory } from '../../factories/livewire_factory.js'
-import { edgePluginLivewire } from '../../src/plugins/edge/plugin.js'
+import { awaitComputedReads, edgePluginLivewire } from '../../src/plugins/edge/plugin.js'
 import { EventBus } from '../../src/event_bus.js'
 
 class ComputedTestComponent extends Component {
@@ -749,5 +749,38 @@ test.group('Computed Decorator - Use @computed', () => {
 
     assert.equal(await decs[0].getValue(), 2)
     assert.equal(await decs[1].getValue(), 2)
+  })
+})
+
+test.group('Computed values in templates', () => {
+  test('every read awaits the lazy value: @elseif, component props, slots; text stays', async ({
+    assert,
+  }) => {
+    const edge = Edge.create()
+    edge.processor.process('compiled', ({ compiled }) =>
+      awaitComputedReads(compiled, ['options', 'filtered'])
+    )
+    edge.registerTemplate('list', { template: 'C:{{ items.length }} {{{ await $slots.main() }}}' })
+    edge.registerTemplate('page', {
+      template: [
+        'text state.options',
+        '@if(false)',
+        '  never',
+        '@elseif(filtered)',
+        '  filtered {{ options.length }}',
+        '@end',
+        "@component('list', { items: options, 'key': 'options' })",
+        "  slot:{{ options.join('-') }}",
+        '@end',
+      ].join('\n'),
+    })
+    const lazy = (value: unknown) => ({ then: (resolve: (v: unknown) => void) => resolve(value) })
+
+    const html = await edge.render('page', { options: lazy([1, 2]), filtered: lazy(false) })
+
+    assert.include(html, 'text state.options')
+    assert.notInclude(html, 'filtered')
+    assert.include(html, 'C:2')
+    assert.include(html, 'slot:1-2')
   })
 })

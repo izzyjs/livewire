@@ -168,42 +168,37 @@ export const edgePluginLivewire = (
         })
       }
 
+      value.raw = processed
+    })
+
+    /**
+     * A @computed() value is shared with the template as a lazy thenable. Every read of it in the compiled
+     * template (`state.name`, in a mustache, any tag or a component's props) awaits it, so it only runs when read.
+     */
+    edge.processor.process('compiled', (value) => {
       const component = getLivewireContext()?.context?.component
-      const computedNames =
+      const names =
         component && typeof component.getDecorators === 'function'
           ? component
               .getDecorators()
               .filter((decorator) => decorator instanceof Computed)
               .map((decorator) => (decorator as Computed).name)
           : []
-      value.raw = addAwaitToComputedExpressions(processed, computedNames)
+      return names.length > 0 ? awaitComputedReads(value.compiled, names) : value.compiled
     })
     debug('Livewire Edge.js plugin registered successfully')
   }
 }
 
-function addAwaitToComputedExpressions(template: string, names: string[]): string {
-  const awaitComputed = (expression: string): string => {
-    for (const name of names) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const reference = new RegExp(`(?<![\\w.$])${escaped}(?![\\w$])`, 'g')
-      expression = expression.replace(reference, (match, offset, source) => {
-        const before = source.slice(0, offset)
-        if (/\bawait\s+$/.test(before)) return match
-        return `await ${match}`
-      })
-    }
-    return expression
-  }
-
-  template = template.replace(
-    /\{\{([\s\S]*?)\}\}/g,
-    (_, expression) => `{{${awaitComputed(expression)}}}`
+/**
+ * `state.total` -> `(await state.total)` in compiled template code, for the given names. String literals (the
+ * template's text) and assignments are left alone.
+ */
+export function awaitComputedReads(compiled: string, names: string[]): string {
+  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const reads = new RegExp(
+    String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\bstate\.(${escaped})\b(?!\s*=(?!=))`,
+    'g'
   )
-  return template.replace(
-    /@(each|if|unless|for|while)\(([\s\S]*?)\)/g,
-    (match, tag, expression) => {
-      return `@${tag}(${awaitComputed(expression)})`
-    }
-  )
+  return compiled.replace(reads, (match, name?: string) => (name ? `(await state.${name})` : match))
 }
