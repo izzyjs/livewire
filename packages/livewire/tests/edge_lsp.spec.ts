@@ -209,6 +209,7 @@ test.group('Edge language server plug-in', () => {
         'const computed = (_?: unknown) => (..._args: unknown[]) => {}',
         'export default class Report {',
         '  status: string = ""',
+        '  mode: "a" | "b" = "a"',
         '  section: string = "main"',
         '  private declare view: { render(template: string, data?: Record<string, any>): Promise<string> }',
         '  @computed()',
@@ -221,6 +222,7 @@ test.group('Edge language server plug-in', () => {
         '      screen: "ok",',
         '      rows: [1, 2],',
         '      status: this.status,',
+        '      mode: "b",',
         '      section: { slug: "a" },',
         '    })',
         '  }',
@@ -240,15 +242,15 @@ test.group('Edge language server plug-in', () => {
     const report = JSON.parse(await readFile(join(root, MANIFEST), 'utf8')).components.report
     // `status: this.status` is the component's own: not a local, no conflict
     assert.deepEqual(report.renderLocals, [
-      { screen: { text: '"missing"', kind: 'known', line: 11, column: 75 } },
+      { screen: { text: '"missing"', kind: 'known', line: 12, column: 75 } },
       {
-        rows: { text: 'number[]', kind: 'known', line: 14, column: 7 },
-        screen: { text: '"ok"', kind: 'known', line: 13, column: 7 },
+        rows: { text: 'number[]', kind: 'known', line: 15, column: 7 },
+        screen: { text: '"ok"', kind: 'known', line: 14, column: 7 },
       },
     ])
     assert.deepEqual(Object.keys(report.localConflicts), ['section'])
     assert.include(report.localConflicts.section, {
-      line: 16,
+      line: 18,
       column: 7,
       memberType: 'string',
     })

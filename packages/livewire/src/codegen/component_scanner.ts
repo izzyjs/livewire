@@ -567,11 +567,16 @@ function scanRenderLocals(
 
         if (member) {
           const memberType = checker.getTypeOfSymbolAtLocation(member, component)
-          if (!checker.isTypeAssignableTo(type, memberType) && declaration && positions) {
+          // the value as written (`mode: 'pay'` is 'pay', not the widened string)
+          const valueType =
+            declaration && ts.isPropertyAssignment(declaration)
+              ? checker.getTypeAtLocation(declaration.initializer)
+              : type
+          if (!checker.isTypeAssignableTo(valueType, memberType) && declaration && positions) {
             const memberDeclaration = member.valueDeclaration ?? member.declarations?.[0]
             conflicts[prop.name] = {
               ...at(declaration),
-              localType: checker.typeToString(type),
+              localType: checker.typeToString(valueType),
               memberType: checker.typeToString(memberType),
               member:
                 memberDeclaration?.getSourceFile() === sourceFile
