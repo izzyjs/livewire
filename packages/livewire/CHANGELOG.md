@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.4.1
+
+### Patch Changes
+
+- [#28](https://github.com/izzyjs/livewire/pull/28) [`b6c0b25`](https://github.com/izzyjs/livewire/commit/b6c0b25368b70c25ba30ea3d5ca51914f3d3201e) Thanks [@lncitador](https://github.com/lncitador)! - Edge language server plug-in: extract template variables passed to `this.view.render(..., data)` inside `render()` and merge them into `LivewireState` (overriding same-named class fields while keeping `LivewireProps` typed from the class).
+
 ## 2.4.0
 
 ### Minor Changes
