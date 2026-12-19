@@ -193,29 +193,70 @@ function componentType(component: ComponentContract, root: string, outDir: strin
   return `{ ${[...props, ...methods].join('; ')} }`
 }
 
+/** `// @source file:line:col`: sends the editor's go-to there (edge-volar) */
+function sourceComment(component: ComponentContract, root: string, outDir: string) {
+  const file = path.relative(outDir, path.join(root, component.source)).split(path.sep).join('/')
+  return (at: { line: number; column: number } | undefined, indent: string) =>
+    at && at.line > 0 ? `${indent}// @source ${file}:${at.line}:${at.column}\n` : ''
+}
+
 /**
- * The template state type of a component: its members, with each `@computed()` method read as its awaited value
- * (the Edge plugin awaits computed names in the template). What `render()` passes besides is declared by the
- * template itself (`@ts export interface Props`), which edge-volar adds to this state.
+ * The component as its template sees it: its members, with each `@computed()` method read as its awaited value (the
+ * Edge plugin awaits computed names in the template).
  */
-function stateType(component: ComponentContract, root: string, outDir: string): string {
+function componentState(component: ComponentContract, root: string, outDir: string): string {
   const base = componentType(component, root, outDir)
   const computed = Object.entries(component.computed ?? {})
   if (computed.length === 0 || component.source.endsWith('.edge')) {
     return base
   }
 
-  // `// @source file:line:col` above a name sends the editor's go-to to the method (edge-volar)
-  const sourceFile = path
-    .relative(outDir, path.join(root, component.source))
-    .split(path.sep)
-    .join('/')
+  const source = sourceComment(component, root, outDir)
   const keys = computed.map(([name]) => JSON.stringify(name)).join(' | ')
   const fields = computed.map(
     ([name, { method, line, column }]) =>
-      `    // @source ${sourceFile}:${line}:${column}\n    ${JSON.stringify(name)}: Awaited<ReturnType<${base}[${JSON.stringify(method)}]>>`
+      `${source({ line, column }, '    ')}    ${JSON.stringify(name)}: Awaited<ReturnType<${base}[${JSON.stringify(method)}]>>`
   )
   return `Omit<${base}, ${keys}> & {\n${fields.join('\n')}\n  }`
+}
+
+/**
+ * The template state: the component, plus the locals `render()` passes (one union member per render call, so a
+ * discriminant like `screen: 'ok'` narrows). Locals only add names: a local named like a member keeps the member's
+ * type and go-to, and when its type differs the member is marked deprecated, which the editor shows on its uses.
+ */
+function stateType(component: ComponentContract, root: string, outDir: string): string {
+  const typeOf = (type: { text: string; kind: string }) =>
+    type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
+  const source = sourceComment(component, root, outDir)
+  let state = componentState(component, root, outDir)
+
+  const conflicts = Object.entries(component.localConflicts ?? {})
+  if (conflicts.length > 0) {
+    const keys = conflicts.map(([name]) => JSON.stringify(name)).join(' | ')
+    const fields = conflicts.map(([name, conflict]) => {
+      const note = `render() passes \`${name}\` as ${conflict.localType} (line ${conflict.line}), but the template is typed by the component (${conflict.memberType}): rename the local or the member`
+      return `${source(conflict.member, '    ')}    /** @deprecated ${note.replace(/\*\//g, '* /')} */\n    ${JSON.stringify(name)}: (${state})[${JSON.stringify(name)}]`
+    })
+    state = `Omit<${state}, ${keys}> & {\n${fields.join('\n')}\n  }`
+  }
+
+  const calls = component.renderLocals ?? []
+  const names = [...new Set(calls.flatMap((call) => Object.keys(call)))].sort()
+  if (names.length === 0) {
+    return state
+  }
+
+  const members = calls.map((call) => {
+    const fields = names.map((name) => {
+      const local = call[name]
+      return local
+        ? `${source(local, '      ')}      ${JSON.stringify(name)}: ${typeOf(local)}`
+        : `      ${JSON.stringify(name)}?: undefined`
+    })
+    return `{\n${fields.join('\n')}\n    }`
+  })
+  return `${state} & (\n    | ${[...new Set(members)].join('\n    | ')}\n  )`
 }
 
 const plugin: EdgePlugin = {

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { extname, relative, resolve, sep } from 'node:path'
+import { dirname, extname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { extractComponentParts } from '../utils/component.js'
-import type { ComponentContract, LivewireType } from './types.js'
+import type { ComponentContract, LivewireType, RenderLocal } from './types.js'
 
 const LIFECYCLE_METHODS = new Set(['mount', 'render', 'hydrate', 'dehydrate'])
 const MEMBER_VISIBILITY =
@@ -38,6 +38,7 @@ export async function scanComponent(
   const methods: Record<string, LivewireType[]> = {}
   const events: Record<string, LivewireType> = {}
   const computed: NonNullable<ComponentContract['computed']> = {}
+  let locals: ReturnType<typeof scanRenderLocals> = { calls: [], conflicts: {} }
 
   for (const member of component.members) {
     if (!isPublicInstanceMember(member)) {
@@ -54,6 +55,10 @@ export async function scanComponent(
     }
 
     const methodName = member.name.text
+    if (methodName === 'render') {
+      locals = scanRenderLocals(member, component, checker, sourceUnit)
+    }
+
     const computedName = computedNameOf(member)
     if (computedName) {
       const at = sourceUnit.getLineAndCharacterOfPosition(member.name.getStart(sourceUnit))
@@ -86,6 +91,13 @@ export async function scanComponent(
 
   if (Object.keys(computed).length > 0) {
     contract.computed = sortRecord(computed)
+  }
+
+  if (locals.calls.length > 0) {
+    contract.renderLocals = locals.calls.map((call) => sortRecord(call))
+  }
+  if (Object.keys(locals.conflicts).length > 0) {
+    contract.localConflicts = sortRecord(locals.conflicts)
   }
 
   return contract
@@ -505,6 +517,154 @@ const BUILTIN_TYPE_NAMES = new Set([
   'Capitalize',
   'Uncapitalize',
 ])
+
+/**
+ * The locals each `this.view.render(view, locals)` call in `render()` passes, one record per call. A name the component
+ * already has (property, method, `@computed()`, inherited too) is not a local: the template keeps the member. When
+ * such a local has another type, it is reported in `conflicts`. A literal initializer keeps its literal type
+ * (`screen: 'ok'`), so the calls form a union the template can narrow.
+ */
+function scanRenderLocals(
+  method: ts.MethodDeclaration,
+  component: ts.ClassDeclaration,
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile
+): {
+  calls: Record<string, RenderLocal>[]
+  conflicts: NonNullable<ComponentContract['localConflicts']>
+} {
+  const calls: Record<string, RenderLocal>[] = []
+  const conflicts: NonNullable<ComponentContract['localConflicts']> = {}
+  const classSymbol = component.name && checker.getSymbolAtLocation(component.name)
+  const instance = classSymbol ? checker.getDeclaredTypeOfSymbol(classSymbol) : undefined
+  // a single-file component's code is a virtual file: its positions would not match the .edge
+  const positions = !sourceFile.fileName.endsWith('.edge.ts')
+  const at = (node: ts.Node) => {
+    const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
+    return { line: position.line + 1, column: position.character + 1 }
+  }
+
+  const visit = (node: ts.Node) => {
+    // `this.view.render(view, locals)` / `view.render(view, locals)`: another object's render() is not the template's
+    const callee = ts.isCallExpression(node) ? node.expression : undefined
+    const isViewRender =
+      callee !== undefined &&
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'render' &&
+      ((ts.isPropertyAccessExpression(callee.expression) &&
+        callee.expression.name.text === 'view') ||
+        (ts.isIdentifier(callee.expression) && callee.expression.text === 'view'))
+
+    if (isViewRender && ts.isCallExpression(node)) {
+      const call: Record<string, RenderLocal> = {}
+      const argument = node.arguments[1]
+      const argumentType = argument ? checker.getTypeAtLocation(argument) : undefined
+
+      for (const prop of argumentType ? checker.getPropertiesOfType(argumentType) : []) {
+        const declaration = prop.valueDeclaration ?? prop.declarations?.[0]
+        const type = checker.getTypeOfSymbolAtLocation(prop, argument!)
+        const member = instance && checker.getPropertyOfType(instance, prop.name)
+
+        if (member) {
+          const memberType = checker.getTypeOfSymbolAtLocation(member, component)
+          if (!checker.isTypeAssignableTo(type, memberType) && declaration && positions) {
+            const memberDeclaration = member.valueDeclaration ?? member.declarations?.[0]
+            conflicts[prop.name] = {
+              ...at(declaration),
+              localType: checker.typeToString(type),
+              memberType: checker.typeToString(memberType),
+              member:
+                memberDeclaration?.getSourceFile() === sourceFile
+                  ? at(memberDeclaration)
+                  : undefined,
+            }
+          }
+          continue
+        }
+
+        const local = literalType(declaration) ?? serializeType(type, checker, sourceFile)
+        const where =
+          declaration?.getSourceFile() === sourceFile && positions
+            ? at(declaration)
+            : { line: 0, column: 0 }
+        call[prop.name] = { ...local, ...where }
+      }
+
+      calls.push(call)
+    }
+
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  if (method.body) {
+    ts.forEachChild(method.body, visit)
+  }
+  return { calls, conflicts }
+}
+
+/** `screen: 'ok'`, `failed: true`, `row: null`: the literal type, which the checker widens (discriminants) */
+function literalType(declaration: ts.Declaration | undefined): LivewireType | undefined {
+  if (!declaration || !ts.isPropertyAssignment(declaration)) {
+    return undefined
+  }
+  const value = declaration.initializer
+  if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) {
+    return { text: JSON.stringify(value.text), kind: 'known' }
+  }
+  if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) {
+    return { text: value.getText(), kind: 'known' }
+  }
+  if (value.kind === ts.SyntaxKind.NullKeyword) {
+    return { text: 'null', kind: 'known' }
+  }
+  return undefined
+}
+
+function serializeType(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  sourceFile: ts.SourceFile
+): LivewireType {
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+    return unknownType()
+  }
+
+  const imported = portableImportedType(type, checker, sourceFile)
+  if (imported) {
+    return { text: normalizeTypeText(imported), kind: 'known' }
+  }
+
+  const node = checker.typeToTypeNode(type, undefined, ts.NodeBuilderFlags.NoTruncation)
+  const raw = node
+    ? printPortableType(node, sourceFile, { sanitizeUnresolved: true })
+    : checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation)
+  const normalized = normalizeTypeText(rebaseAbsoluteImports(raw, sourceFile))
+
+  if (!normalized || normalized === 'any' || normalized === 'unknown') {
+    return unknownType()
+  }
+
+  return { text: normalized, kind: 'known' }
+}
+
+/** Rewrites absolute paths emitted by TypeScript's typeToTypeNode inside `import("...")` to relative specifiers. */
+function rebaseAbsoluteImports(text: string, sourceFile: ts.SourceFile): string {
+  const fromDir = dirname(sourceFile.fileName)
+  return text.replace(/import\((["'])([^"']+)\1\)/g, (full, quote: string, spec: string) => {
+    if (!spec.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(spec)) {
+      return full
+    }
+    let rel = relative(fromDir, spec).split(sep).join('/')
+    if (!rel.startsWith('.')) rel = `./${rel}`
+    if (!/\.(?:[cm]?js|json)$/.test(rel)) {
+      rel = rel.replace(/\.d\.ts$/, '').replace(/\.(?:tsx?)$/, '') + '.js'
+    }
+    return `import(${quote}${rel}${quote})`
+  })
+}
 
 function sortRecord<T>(record: Record<string, T>): Record<string, T> {
   return Object.fromEntries(
