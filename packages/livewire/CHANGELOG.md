@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.6.1
+
+### Patch Changes
+
+- [#43](https://github.com/izzyjs/livewire/pull/43) [`250c3f0`](https://github.com/izzyjs/livewire/commit/250c3f09f217d61e6d7e5601bc9375c6c723bf07) Thanks [@lncitador](https://github.com/lncitador)! - Add documentation links to `wire:*` directives, hover documentation for `@livewire`, HTML custom data for `<livewire:...>` elements, and lazy per-component state modules (`livewire/<component>.d.ts`) in the Edge LSP plug-in so opening one template no longer eagerly imports all Livewire component classes.
+
 ## 2.6.0
 
 ### Minor Changes
