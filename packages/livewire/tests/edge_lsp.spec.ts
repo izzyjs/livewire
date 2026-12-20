@@ -194,7 +194,10 @@ test.group('Edge language server plug-in', () => {
     const instance = 'InstanceType<typeof import("../../../app/livewire/banners.js").default>'
 
     assert.exists(bannersState)
-    assert.include(bannersState?.content ?? '', `export type State = Omit<${instance}, "items" | "total"> & {`)
+    assert.include(
+      bannersState?.content ?? '',
+      `export type State = Omit<${instance}, "items" | "total"> & {`
+    )
     assert.include(
       bannersState?.content ?? '',
       '      // @source ../../../app/livewire/banners.ts:14:51\n      "extra": number'

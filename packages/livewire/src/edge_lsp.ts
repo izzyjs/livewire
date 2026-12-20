@@ -290,7 +290,9 @@ function stateType(component: ComponentContract, root: string, outDir: string): 
 
 /** Collision-free file stem for a component name under `<outDir>/livewire/`. */
 function stateFileStem(name: string): string {
-  return name.replace(/[^a-zA-Z0-9-]/g, (c) => (c === '.' ? '__' : `_${c.charCodeAt(0).toString(16)}_`))
+  return name.replace(/[^a-zA-Z0-9-]/g, (c) =>
+    c === '.' ? '__' : `_${c.charCodeAt(0).toString(16)}_`
+  )
 }
 
 /** Public mount props built straight from the manifest so `livewire.d.ts` never eagerly imports all component classes. */
