@@ -64,17 +64,22 @@ test.group('Edge language server plug-in', () => {
     assert.notProperty(manifest.components.orphan, 'view')
   }).timeout(60_000)
 
-  test('a class component template is typed by the class itself', async ({ assert, fs }) => {
+  test('a class component template is typed lazily by its own per-component state module', async ({
+    assert,
+    fs,
+  }) => {
     const contribution = plugin.activate(await livewireApp(fs))
-    const [typings] = contribution?.emit?.() ?? []
+    const files = contribution?.emit?.() ?? []
+    const counterState = files.find((f) => f.path === 'livewire/counter.d.ts')
 
     assert.deepEqual(contribution?.stateFor?.('resources/views/livewire/counter.edge'), {
-      type: 'LivewireState["counter"]',
+      type: 'import("../../../node_modules/.edge-lsp/livewire/counter.js").State',
       strict: true,
     })
+    assert.exists(counterState)
     assert.include(
-      typings.content,
-      `"counter": InstanceType<typeof import("../../app/livewire/counter.js").default>`
+      counterState?.content ?? '',
+      `export type State = InstanceType<typeof import("../../../app/livewire/counter.js").default>`
     )
     assert.isUndefined(contribution?.stateFor?.('resources/views/pages/home.edge'))
   }).timeout(60_000)
@@ -84,13 +89,17 @@ test.group('Edge language server plug-in', () => {
     fs,
   }) => {
     const contribution = plugin.activate(await livewireApp(fs))
-    const [typings] = contribution?.emit?.() ?? []
+    const files = contribution?.emit?.() ?? []
+    const profileState = files.find((f) => f.path === 'livewire/profile.d.ts')
 
     assert.equal(
       contribution?.stateFor?.('resources/views/livewire/profile.edge')?.type,
-      'LivewireState["profile"]'
+      'import("../../../node_modules/.edge-lsp/livewire/profile.js").State'
     )
-    assert.include(typings.content, '"profile": { "name": string; "save"(arg0: boolean): unknown }')
+    assert.include(
+      profileState?.content ?? '',
+      'export type State = { "name": string; "save"(arg0: boolean): unknown }'
+    )
   }).timeout(60_000)
 
   test('reads the contract again after the codegen rewrites it', async ({ assert, fs }) => {
@@ -106,12 +115,12 @@ test.group('Edge language server plug-in', () => {
 
     assert.equal(
       contribution?.stateFor?.('resources/views/livewire/orphan.edge')?.type,
-      'LivewireState["orphan"]'
+      'import("../../../node_modules/.edge-lsp/livewire/orphan.js").State'
     )
     assert.deepEqual(contribution?.watch, [MANIFEST])
   }).timeout(60_000)
 
-  test('<livewire:...> elements and @livewire tags are typed by the mounted component', async ({
+  test('<livewire:...> elements and @livewire tags are typed by the mounted component without importing all classes', async ({
     assert,
     fs,
   }) => {
@@ -120,8 +129,9 @@ test.group('Edge language server plug-in', () => {
 
     assert.deepEqual(contribution?.elements, [livewireElements])
     assert.equal(contribution?.tags?.livewire.call, '__livewire')
-    assert.include(typings.content, '"counter": Pick<LivewireState["counter"], "count">')
-    assert.include(typings.content, '"orphan": Pick<LivewireState["orphan"], "count">')
+    assert.include(typings.content, '"counter": { "count": number }')
+    assert.include(typings.content, '"orphan": { "count": number }')
+    assert.notInclude(typings.content, 'app/livewire/counter')
     assert.include(typings.content, 'declare function __livewire<K extends keyof LivewireProps>(')
   }).timeout(60_000)
 
@@ -178,24 +188,30 @@ test.group('Edge language server plug-in', () => {
     ])
 
     const contribution = plugin.activate({ root, outDir: join(root, 'node_modules/.edge-lsp') })
-    const [typings] = contribution?.emit?.() ?? []
-    const instance = 'InstanceType<typeof import("../../app/livewire/banners.js").default>'
+    const files = contribution?.emit?.() ?? []
+    const [typings] = files
+    const bannersState = files.find((f) => f.path === 'livewire/banners.d.ts')
+    const instance = 'InstanceType<typeof import("../../../app/livewire/banners.js").default>'
 
-    assert.include(typings.content, `"banners": Omit<${instance}, "items" | "total"> & {`)
+    assert.exists(bannersState)
     assert.include(
-      typings.content,
-      '      // @source ../../app/livewire/banners.ts:14:51\n      "extra": number'
+      bannersState?.content ?? '',
+      `export type State = Omit<${instance}, "items" | "total"> & {`
+    )
+    assert.include(
+      bannersState?.content ?? '',
+      '      // @source ../../../app/livewire/banners.ts:14:51\n      "extra": number'
     )
     // go-to on a computed name lands on its method (edge-volar follows `// @source`)
     assert.include(
-      typings.content,
-      `    // @source ../../app/livewire/banners.ts:6:9\n    "items": Awaited<ReturnType<${instance}["items"]>>`
+      bannersState?.content ?? '',
+      `    // @source ../../../app/livewire/banners.ts:6:9\n    "items": Awaited<ReturnType<${instance}["items"]>>`
     )
     assert.include(
-      typings.content,
-      `    // @source ../../app/livewire/banners.ts:10:3\n    "total": Awaited<ReturnType<${instance}["count"]>>`
+      bannersState?.content ?? '',
+      `    // @source ../../../app/livewire/banners.ts:10:3\n    "total": Awaited<ReturnType<${instance}["count"]>>`
     )
-    assert.include(typings.content, '"banners": Pick<LivewireState["banners"], "section">')
+    assert.include(typings.content, '"banners": { "section": string }')
   }).timeout(60_000)
 
   test('render() locals add names; the component keeps its own, and calls form a union', async ({
@@ -256,10 +272,14 @@ test.group('Edge language server plug-in', () => {
     })
 
     const outDir = join(root, 'node_modules/.edge-lsp')
-    const [typings] = plugin.activate({ root, outDir })?.emit?.() ?? []
-    await mkdir(outDir, { recursive: true })
-    await writeFile(join(outDir, typings.path), typings.content)
-    assert.include(typings.content, '/** @deprecated render() passes `section`')
+    const emitted = plugin.activate({ root, outDir })?.emit?.() ?? []
+    for (const file of emitted) {
+      const fullPath = join(outDir, file.path)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, file.content)
+    }
+    const reportState = emitted.find((f) => f.path === 'livewire/report.d.ts')
+    assert.include(reportState?.content ?? '', '/** @deprecated render() passes `section`')
 
     // what a template sees: the component's names keep their types, the union narrows on `screen`
     const check = join(root, 'check.ts')
@@ -267,7 +287,7 @@ test.group('Edge language server plug-in', () => {
       check,
       [
         '/// <reference path="./node_modules/.edge-lsp/livewire.d.ts" />',
-        'export function template(state: LivewireState["report"]) {',
+        'export function template(state: import("./node_modules/.edge-lsp/livewire/report.js").State) {',
         '  const { screen, rows, status, section, options } = state',
         '  const s: string = status',
         '  const o: string[] = options',
@@ -290,5 +310,18 @@ test.group('Edge language server plug-in', () => {
       .getPreEmitDiagnostics(program)
       .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
     assert.deepEqual(errors, [])
+  }).timeout(60_000)
+
+  test('attaches documentation references to directives, @livewire tag and <livewire:...> htmlData', async ({
+    assert,
+    fs,
+  }) => {
+    const contribution = plugin.activate(await livewireApp(fs))
+    assert.isAbove(livewireDirectives.references?.length ?? 0, 0)
+    assert.isString(contribution?.tags?.livewire.description)
+    assert.isAbove(contribution?.tags?.livewire.references?.length ?? 0, 0)
+    const counterTag = contribution?.htmlData?.tags?.find((t) => t.name === 'livewire:counter')
+    assert.exists(counterTag)
+    assert.include(counterTag?.description ?? '', 'app/livewire/counter.ts')
   }).timeout(60_000)
 })

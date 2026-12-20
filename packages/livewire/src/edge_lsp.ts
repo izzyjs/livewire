@@ -15,6 +15,11 @@ import type { ComponentContract, LivewireManifest } from './codegen/types.js'
  * The part of edge-volar's plug-in contract this plug-in uses (edge-volar/types, api 3).
  * shortcut: copied until edge-volar is on npm, then `import type { EdgePlugin } from 'edge-volar/types'`.
  */
+interface DocReference {
+  name: string
+  url: string
+}
+
 interface DirectiveSet {
   prefix: string
   label: string
@@ -22,6 +27,7 @@ interface DirectiveSet {
   target(directive: string): 'methods' | 'properties' | undefined
   extraMethods?: [name: string, doc: string][]
   isHiddenMethod?(name: string): boolean
+  references?: DocReference[]
 }
 
 interface ElementSyntax {
@@ -31,13 +37,31 @@ interface ElementSyntax {
   verbatim?: string[]
 }
 
+interface HtmlCustomData {
+  tags?: {
+    name: string
+    description?: string
+    references?: DocReference[]
+  }[]
+}
+
 interface PluginContribution {
-  tags?: Record<string, { block: boolean; seekable: boolean; call?: string }>
+  tags?: Record<
+    string,
+    {
+      block: boolean
+      seekable: boolean
+      call?: string
+      description?: string
+      references?: DocReference[]
+    }
+  >
   elements?: ElementSyntax[]
   stateFor?: (relPath: string) => { type: string; strict: boolean } | undefined
   emit?: () => { path: string; content: string }[]
   watch?: string[]
   directives?: DirectiveSet[]
+  htmlData?: HtmlCustomData
 }
 
 interface EdgePlugin {
@@ -127,6 +151,10 @@ export const livewireElements: ElementSyntax = {
   verbatim: ['wire:', 'x-', '@', 'data-'],
 }
 
+const LIVEWIRE_DOCS: DocReference[] = [
+  { name: 'AdonisJS Livewire Docs', url: 'https://adonisjs-livewire.izzyjs.com' },
+]
+
 export const livewireDirectives: DirectiveSet = {
   prefix: 'wire:',
   label: 'Livewire',
@@ -134,6 +162,7 @@ export const livewireDirectives: DirectiveSet = {
   target: directiveTarget,
   extraMethods: MAGIC,
   isHiddenMethod: (name) => LIFECYCLE.test(name),
+  references: LIVEWIRE_DOCS,
 }
 
 /** The manifest, read again only when it changed on disk (the codegen rewrites it while the app runs) */
@@ -259,6 +288,25 @@ function stateType(component: ComponentContract, root: string, outDir: string): 
   return `${state} & (\n    | ${[...new Set(members)].join('\n    | ')}\n  )`
 }
 
+/** Collision-free file stem for a component name under `<outDir>/livewire/`. */
+function stateFileStem(name: string): string {
+  return name.replace(/[^a-zA-Z0-9-]/g, (c) =>
+    c === '.' ? '__' : `_${c.charCodeAt(0).toString(16)}_`
+  )
+}
+
+/** Public mount props built straight from the manifest so `livewire.d.ts` never eagerly imports all component classes. */
+function componentPropsType(component: ComponentContract, root: string, outDir: string): string {
+  const entries = Object.entries(component.props)
+  if (entries.length === 0) {
+    return 'Record<never, never>'
+  }
+  const typeOf = (type: { text: string; kind: string }) =>
+    type.kind === 'known' ? rebaseType(type.text, component.source, root, outDir) : 'any'
+  const fields = entries.map(([name, type]) => `${JSON.stringify(name)}: ${typeOf(type)}`)
+  return `{ ${fields.join('; ')} }`
+}
+
 const plugin: EdgePlugin = {
   name: 'livewire',
   api: 3,
@@ -283,28 +331,60 @@ const plugin: EdgePlugin = {
       elements: [livewireElements],
       // @livewire / @!livewire and <livewire:...>: the component must exist, and an attribute named like one of its
       // public props must have its type; any other attribute lands on the root element, so it is accepted
-      tags: { livewire: { block: true, seekable: true, call: '__livewire' } },
+      tags: {
+        livewire: {
+          block: true,
+          seekable: true,
+          call: '__livewire',
+          description: 'Mount a Livewire component inside an Edge template.',
+          references: LIVEWIRE_DOCS,
+        },
+      },
+      htmlData: {
+        tags: components().map((c) => {
+          const propNames = Object.keys(c.props)
+          const propsLine = propNames.length
+            ? `\n\n**Props:** ${propNames.map((n) => `\`${n}\``).join(', ')}`
+            : ''
+          return {
+            name: `livewire:${c.name}`,
+            description: `**Livewire component** (\`${c.source}\`)${propsLine}`,
+            references: LIVEWIRE_DOCS,
+          }
+        }),
+      },
       stateFor(relPath) {
         const component = components().find((c) => c.view === relPath)
-        return (
-          component && { type: `LivewireState[${JSON.stringify(component.name)}]`, strict: true }
-        )
+        if (!component) {
+          return undefined
+        }
+        const stateFile = path.join(outDir, 'livewire', `${stateFileStem(component.name)}.js`)
+        const rel = path
+          .relative(path.dirname(path.join(root, relPath)), stateFile)
+          .split(path.sep)
+          .join('/')
+        const specifier = rel.startsWith('.') ? rel : `./${rel}`
+        return { type: `import(${JSON.stringify(specifier)}).State`, strict: true }
       },
       emit() {
-        const lines = components().map(
-          (c) => `  ${JSON.stringify(c.name)}: ${stateType(c, root, outDir)}`
+        const list = components()
+        const stateDir = path.join(outDir, 'livewire')
+        const props = list.map(
+          (c) => `  ${JSON.stringify(c.name)}: ${componentPropsType(c, root, outDir)}`
         )
-        const props = components().map((c) => {
-          const names = Object.keys(c.props).map((name) => JSON.stringify(name))
-          const picked = names.length ? names.join(' | ') : 'never'
-          return `  ${JSON.stringify(c.name)}: Pick<LivewireState[${JSON.stringify(c.name)}], ${picked}>`
-        })
+        const stateFiles = list.map((c) => ({
+          path: `livewire/${stateFileStem(c.name)}.d.ts`,
+          content: [
+            `// generated by adonisjs-livewire from ${MANIFEST}`,
+            `export type State = ${stateType(c, root, stateDir)}`,
+            '',
+          ].join('\n'),
+        }))
         return [
           {
             path: 'livewire.d.ts',
             content: [
               `// generated by adonisjs-livewire from ${MANIFEST}`,
-              `interface LivewireState {\n${lines.join('\n')}\n}`,
               `/** Public props a parent can set when it mounts the component */`,
               `interface LivewireProps {\n${props.join('\n')}\n}`,
               `declare function __livewire<K extends keyof LivewireProps>(`,
@@ -315,6 +395,7 @@ const plugin: EdgePlugin = {
               '',
             ].join('\n'),
           },
+          ...stateFiles,
         ]
       },
     }
