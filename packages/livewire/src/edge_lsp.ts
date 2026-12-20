@@ -15,6 +15,11 @@ import type { ComponentContract, LivewireManifest } from './codegen/types.js'
  * The part of edge-volar's plug-in contract this plug-in uses (edge-volar/types, api 3).
  * shortcut: copied until edge-volar is on npm, then `import type { EdgePlugin } from 'edge-volar/types'`.
  */
+interface DocReference {
+  name: string
+  url: string
+}
+
 interface DirectiveSet {
   prefix: string
   label: string
@@ -22,6 +27,7 @@ interface DirectiveSet {
   target(directive: string): 'methods' | 'properties' | undefined
   extraMethods?: [name: string, doc: string][]
   isHiddenMethod?(name: string): boolean
+  references?: DocReference[]
 }
 
 interface ElementSyntax {
@@ -31,13 +37,31 @@ interface ElementSyntax {
   verbatim?: string[]
 }
 
+interface HtmlCustomData {
+  tags?: {
+    name: string
+    description?: string
+    references?: DocReference[]
+  }[]
+}
+
 interface PluginContribution {
-  tags?: Record<string, { block: boolean; seekable: boolean; call?: string }>
+  tags?: Record<
+    string,
+    {
+      block: boolean
+      seekable: boolean
+      call?: string
+      description?: string
+      references?: DocReference[]
+    }
+  >
   elements?: ElementSyntax[]
   stateFor?: (relPath: string) => { type: string; strict: boolean } | undefined
   emit?: () => { path: string; content: string }[]
   watch?: string[]
   directives?: DirectiveSet[]
+  htmlData?: HtmlCustomData
 }
 
 interface EdgePlugin {
@@ -127,6 +151,10 @@ export const livewireElements: ElementSyntax = {
   verbatim: ['wire:', 'x-', '@', 'data-'],
 }
 
+const LIVEWIRE_DOCS: DocReference[] = [
+  { name: 'AdonisJS Livewire Docs', url: 'https://adonisjs-livewire.izzyjs.com' },
+]
+
 export const livewireDirectives: DirectiveSet = {
   prefix: 'wire:',
   label: 'Livewire',
@@ -134,6 +162,7 @@ export const livewireDirectives: DirectiveSet = {
   target: directiveTarget,
   extraMethods: MAGIC,
   isHiddenMethod: (name) => LIFECYCLE.test(name),
+  references: LIVEWIRE_DOCS,
 }
 
 /** The manifest, read again only when it changed on disk (the codegen rewrites it while the app runs) */
@@ -283,7 +312,28 @@ const plugin: EdgePlugin = {
       elements: [livewireElements],
       // @livewire / @!livewire and <livewire:...>: the component must exist, and an attribute named like one of its
       // public props must have its type; any other attribute lands on the root element, so it is accepted
-      tags: { livewire: { block: true, seekable: true, call: '__livewire' } },
+      tags: {
+        livewire: {
+          block: true,
+          seekable: true,
+          call: '__livewire',
+          description: 'Mount a Livewire component inside an Edge template.',
+          references: LIVEWIRE_DOCS,
+        },
+      },
+      htmlData: {
+        tags: components().map((c) => {
+          const propNames = Object.keys(c.props)
+          const propsLine = propNames.length
+            ? `\n\n**Props:** ${propNames.map((n) => `\`${n}\``).join(', ')}`
+            : ''
+          return {
+            name: `livewire:${c.name}`,
+            description: `**Livewire component** (\`${c.source}\`)${propsLine}`,
+            references: LIVEWIRE_DOCS,
+          }
+        }),
+      },
       stateFor(relPath) {
         const component = components().find((c) => c.view === relPath)
         return (

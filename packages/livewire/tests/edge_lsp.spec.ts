@@ -291,4 +291,17 @@ test.group('Edge language server plug-in', () => {
       .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
     assert.deepEqual(errors, [])
   }).timeout(60_000)
+
+  test('attaches documentation references to directives, @livewire tag and <livewire:...> htmlData', async ({
+    assert,
+    fs,
+  }) => {
+    const contribution = plugin.activate(await livewireApp(fs))
+    assert.isAbove(livewireDirectives.references?.length ?? 0, 0)
+    assert.isString(contribution?.tags?.livewire.description)
+    assert.isAbove(contribution?.tags?.livewire.references?.length ?? 0, 0)
+    const counterTag = contribution?.htmlData?.tags?.find((t) => t.name === 'livewire:counter')
+    assert.exists(counterTag)
+    assert.include(counterTag?.description ?? '', 'app/livewire/counter.ts')
+  }).timeout(60_000)
 })
