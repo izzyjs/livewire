@@ -42,6 +42,21 @@ The configure command:
 
 For a guided first component, see the [Quickstart](quickstart). For ready-made UI components, see [UI Components](ui-components).
 
+## Set up your editor
+
+Template mistakes are easier to catch while you type. The **Edge (Volar)** extension for VS Code checks your `.edge` files and gives you autocomplete for:
+
+- `wire:*` directives such as `wire:model` and `wire:click`;
+- `<livewire:...>` components and their properties;
+- Edge tags, `<x-...>` components and the variables your component passes to its view;
+- typos in `{{ }}` expressions, reported as errors on the exact column.
+
+Install [Edge (Volar)](https://marketplace.visualstudio.com/items?itemName=izzyjs.vscode-edge-volar) from the Visual Studio Marketplace. There is nothing to configure: the language server detects `adonisjs-livewire` in your `package.json` and loads its plug-in. If you also use [Izzy UI](ui-components), its components get typed props too.
+
+In an AdonisJS app, run `node ace add edge-volar-adonis --dev` as well to type the AdonisJS globals and `view.render()`.
+
+Other editors (Neovim, Zed, Sublime) can use the same server: install `edge-volar-lsp` and point your LSP client at `edge-volar-lsp --stdio`. See [Edge Volar](https://github.com/izzyjs/edge-volar).
+
 ## Create a Layout File
 
 Generate a layout file with the bundled Ace command:
