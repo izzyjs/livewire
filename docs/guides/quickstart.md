@@ -113,6 +113,10 @@ Components take `wire:*` attributes like any HTML element:
 
 See [UI Components](/ui-components) for the details.
 
+## Set up your editor (recommended)
+
+Install the **Edge (Volar)** extension in VS Code to get autocomplete for `wire:*`, `<livewire:...>` components and your template variables. See [Set up your editor](/installation#set-up-your-editor).
+
 ## Next steps
 
 - [Components](/components): how classes, templates and rendering fit together
