@@ -28,6 +28,7 @@ import { normalizeRuntimeComponentName } from '../src/codegen/component_name.js'
 
 import { type Config, defaultConfig } from '../src/define_config.js'
 import { getStreamWriter } from '../src/features/support_stream/stream_writer.js'
+import { MiddlewareInterruptedException } from '../src/request_handler.js'
 import type Livewire from '../src/livewire.js'
 import { EventBus } from '../src/event_bus.js'
 import { ModelSynth } from '../src/synthesizers/model.js'
@@ -265,79 +266,94 @@ export default class LivewireProvider {
       const timings: string[] | null = devtoolsOn ? [] : null
       const started = performance.now()
 
-      for (const component of components) {
-        const componentStarted = performance.now()
-        let snapshot: any
-        try {
-          snapshot = JSON.parse(component.snapshot)
-        } catch (err: any) {
-          const raw =
-            typeof component.snapshot === 'string' ? component.snapshot : String(component.snapshot)
-          const pos = err.message?.match(/position (\d+)/)?.[1]
-          debug(
-            'Livewire update: JSON.parse failed on component snapshot. Error: %s. Snapshot length: %d. Around position %s: %s',
-            err.message,
-            raw.length,
-            pos,
-            pos ? raw.slice(Math.max(0, Number(pos) - 60), Number(pos) + 60) : raw.slice(0, 200)
+      try {
+        for (const component of components) {
+          const componentStarted = performance.now()
+          let snapshot: any
+          try {
+            snapshot = JSON.parse(component.snapshot)
+          } catch (err: any) {
+            const raw =
+              typeof component.snapshot === 'string'
+                ? component.snapshot
+                : String(component.snapshot)
+            const pos = err.message?.match(/position (\d+)/)?.[1]
+            debug(
+              'Livewire update: JSON.parse failed on component snapshot. Error: %s. Snapshot length: %d. Around position %s: %s',
+              err.message,
+              raw.length,
+              pos,
+              pos ? raw.slice(Math.max(0, Number(pos) - 60), Number(pos) + 60) : raw.slice(0, 200)
+            )
+            throw err
+          }
+          // this.stream() calls made during this component's action(s) write
+          // straight to the raw HTTP response as they happen (see
+          // stream_writer.ts) — genuinely progressive, not buffered here.
+          let [newSnapshot, effects] = await livewire.update(
+            ctx,
+            snapshot,
+            component.updates,
+            component.calls
           )
-          throw err
+
+          if (effects && effects.redirect) {
+            isRedirect = true
+          }
+
+          debug('update response effects: %O', effects)
+          debug('update response effects.xjs: %O', effects?.xjs)
+
+          result.components.push({
+            snapshot: JSON.stringify(newSnapshot),
+            effects,
+          })
+          timings?.push(
+            `c${timings.length};desc=${JSON.stringify(String(snapshot?.memo?.name ?? 'component'))};dur=${(performance.now() - componentStarted).toFixed(1)}`
+          )
         }
-        // this.stream() calls made during this component's action(s) write
-        // straight to the raw HTTP response as they happen (see
-        // stream_writer.ts) — genuinely progressive, not buffered here.
-        let [newSnapshot, effects] = await livewire.update(
-          ctx,
-          snapshot,
-          component.updates,
-          component.calls
-        )
 
-        if (effects && effects.redirect) {
-          isRedirect = true
+        if (timings && !ctx.response.response.headersSent) {
+          timings.push(`livewire;dur=${(performance.now() - started).toFixed(1)}`)
+          ctx.response.header('Server-Timing', timings.join(', '))
+          if (profiler) ctx.response.header('X-Livewire-Devtools-Request', profiler.for(ctx).id)
         }
 
-        debug('update response effects: %O', effects)
-        debug('update response effects.xjs: %O', effects?.xjs)
-
-        result.components.push({
-          snapshot: JSON.stringify(newSnapshot),
-          effects,
-        })
-        timings?.push(
-          `c${timings.length};desc=${JSON.stringify(String(snapshot?.memo?.name ?? 'component'))};dur=${(performance.now() - componentStarted).toFixed(1)}`
-        )
-      }
-
-      if (timings && !ctx.response.response.headersSent) {
-        timings.push(`livewire;dur=${(performance.now() - started).toFixed(1)}`)
-        ctx.response.header('Server-Timing', timings.join(', '))
-        if (profiler) ctx.response.header('X-Livewire-Devtools-Request', profiler.for(ctx).id)
-      }
-
-      // @ts-ignore
-      if (ctx.session && !isRedirect) {
         // @ts-ignore
-        ctx.session.responseFlashMessages.clear()
-        // @ts-ignore
-        ctx.session.flashMessages.clear()
+        if (ctx.session && !isRedirect) {
+          // @ts-ignore
+          ctx.session.responseFlashMessages.clear()
+          // @ts-ignore
+          ctx.session.flashMessages.clear()
+        }
+
+        // If any component called this.stream() during this request, the
+        // response's headers/status are already committed and chunks
+        // already sent — finish() writes this normal response as the final
+        // NDJSON line and ends the raw connection ourselves. Nothing to
+        // return: the response is already over, and returning `result` here
+        // would either be ignored or throw (headers already sent).
+        const writer = getStreamWriter(ctx)
+        if (writer.used) {
+          writer.finish(result)
+          return
+        }
+
+        return result
+      } catch (error) {
+        // Stream headers are already sent, so Adonis cannot answer anymore:
+        // close the connection here or the client waits forever.
+        if (getStreamWriter(ctx).used && !ctx.response.response.writableEnded) {
+          ctx.response.response.end()
+        }
+        // A route middleware already wrote the response (redirect, 204,
+        // 401/403, custom body, or bare early return). Leave `ctx.response`
+        // untouched and preserve session flash messages.
+        if (error instanceof MiddlewareInterruptedException) return
+        throw error
+      } finally {
+        SupportStyles.clearRequest(ctx.request.id())
       }
-
-      SupportStyles.clearRequest(ctx.request.id())
-
-      // If any component called this.stream() during this request, the
-      // response's headers/status are already committed and chunks
-      // already sent — finish() writes this normal response as the final
-      // NDJSON line and ends the raw connection ourselves. Nothing to
-      // return: the response is already over, and returning `result` here
-      // would either be ignored or throw (headers already sent).
-      const writer = getStreamWriter(ctx)
-      if (writer.used) {
-        writer.finish(result)
-        return
-      }
-
-      return result
     })
 
     router

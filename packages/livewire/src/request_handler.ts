@@ -35,7 +35,160 @@ import { insertAttributesIntoHtmlRoot } from './utils/html.js'
 import { errors } from '@adonisjs/core/http'
 import Layout from './features/support_page_components/layout.js'
 import { Island } from './features/support_islands/island.js'
+import { SupportLazyLoading } from './features/support_lazy_loading/support_lazy_loading.js'
+import { getStreamWriter } from './features/support_stream/stream_writer.js'
 import { lifecycle, PhaseClock } from './devtools/lifecycle.js'
+
+/**
+ * Thrown when a route middleware interrupts a Livewire update — either by
+ * returning without calling `next()` or by writing an explicit HTTP response
+ * (redirect, error status, 204, or custom body) onto `ctx.response`.
+ *
+ * `POST /livewire/update` catches this and leaves `ctx.response` untouched so
+ * AdonisJS sends the middleware's exact status, headers, cookies, and body
+ * without clearing session flash messages. Its `handle()` is a no-op if it
+ * reaches AdonisJS's exception handler directly.
+ */
+export class MiddlewareInterruptedException extends Error {
+  readonly status: number
+  readonly body: any
+
+  constructor(status: number, body: any) {
+    super('Livewire update interrupted by route middleware')
+    this.name = 'MiddlewareInterruptedException'
+    this.status = status
+    this.body = body
+  }
+
+  handle(_error: this, _ctx: HttpContext) {}
+}
+
+const VIEW_DELEGATED_METHODS = [
+  'share',
+  'clone',
+  'getState',
+  'render',
+  'renderSync',
+  'renderRaw',
+  'renderRawSync',
+] as const
+
+function isResponseInterrupted(ctx: HttpContext): boolean {
+  const response = ctx.response
+  if (!response) return false
+  if (response.hasLazyBody) return true
+  const status = response.getStatus()
+  if (status === 204 || status >= 300) return true
+  if (response.response?.headersSent && !getStreamWriter(ctx).used) return true
+  return false
+}
+
+/**
+ * Isolates `ctx.view` locals for a single component update so `ctx.view.share(...)`
+ * called by one component's route middleware never leaks to sibling components
+ * in the same `POST /livewire/update` batch — even when AdonisJS's `edge_provider`
+ * defined `ctx.view` as a non-configurable singleton own property.
+ */
+function isolateContextView(ctx: HttpContext): () => void {
+  const baseView = (ctx as any).view
+  if (!baseView || typeof baseView.clone !== 'function' || !Object.isExtensible(baseView)) {
+    return () => {}
+  }
+
+  const scopedView = baseView.clone()
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+
+  for (const method of VIEW_DELEGATED_METHODS) {
+    saved.set(method, Object.getOwnPropertyDescriptor(baseView, method))
+    Object.defineProperty(baseView, method, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value:
+        method === 'share'
+          ? (...args: any[]) => {
+              scopedView.share(...args)
+              return baseView
+            }
+          : (...args: any[]) => scopedView[method](...args),
+    })
+  }
+
+  return () => {
+    for (const [method, desc] of saved) {
+      if (desc) {
+        Object.defineProperty(baseView, method, desc)
+      } else {
+        delete baseView[method]
+      }
+    }
+  }
+}
+
+function captureContextDescriptors(ctx: HttpContext): Map<string | symbol, PropertyDescriptor> {
+  const saved = new Map<string | symbol, PropertyDescriptor>()
+  for (const key of Reflect.ownKeys(ctx)) {
+    const desc = Object.getOwnPropertyDescriptor(ctx, key)
+    if (desc) saved.set(key, desc)
+  }
+  return saved
+}
+
+function restoreContextDescriptors(
+  ctx: HttpContext,
+  saved: Map<string | symbol, PropertyDescriptor>
+): void {
+  for (const key of Reflect.ownKeys(ctx)) {
+    if (!saved.has(key)) {
+      const current = Object.getOwnPropertyDescriptor(ctx, key)
+      if (current?.configurable) {
+        delete (ctx as any)[key]
+      }
+    }
+  }
+
+  for (const [key, desc] of saved) {
+    const current = Object.getOwnPropertyDescriptor(ctx, key)
+    if (current?.configurable) {
+      Object.defineProperty(ctx, key, desc)
+    } else if (current?.writable && 'value' in desc) {
+      ;(ctx as any)[key] = desc.value
+    }
+  }
+}
+
+/**
+ * Routes owned by Livewire itself. A snapshot's `memo.path` must never resolve
+ * back to one of these endpoints (for example, a child accidentally capturing
+ * `POST /livewire/update`), because they do not carry the page's route
+ * middleware.
+ */
+const INTERNAL_LIVEWIRE_ROUTES = new Set([
+  '/livewire/update',
+  '/livewire/upload-file',
+  '/livewire/preview-file',
+  '/livewire.js',
+  '/livewire.css',
+  '/livewire-styles.js',
+  '/livewire-transmit.js',
+])
+
+function normalizePathForCheck(path: string): string {
+  return path.length > 1 ? path.replace(/\/+$/, '') : path
+}
+
+function isInternalLivewireRoute(patternOrPath: string): boolean {
+  const normalized = normalizePathForCheck(patternOrPath)
+  return (
+    INTERNAL_LIVEWIRE_ROUTES.has(normalized) ||
+    normalized === '/__livewire' ||
+    normalized.startsWith('/__livewire/')
+  )
+}
+
+function normalizeHttpMethod(method: unknown): string {
+  return typeof method === 'string' && method.length > 0 ? method.toUpperCase() : 'GET'
+}
 
 /**
  * Owns the request-lifecycle cluster — trigger/mount/fromSnapshot/new/
@@ -357,25 +510,163 @@ export class RequestHandler {
     return component
   }
 
-  async fromSnapshot(ctx: HttpContext, snapshot: ComponentSnapshot) {
+  /**
+   * Resolves the original page route recorded in the signed snapshot so its
+   * route middleware can be re-executed.
+   *
+   * Uses `router.match()` (not `router.find()`) so parameterized routes,
+   * matchers, wildcards, optional params, percent-encoded segments, non-GET
+   * routes and domain routes all match with their extracted `params` and
+   * `subdomains`.
+   *
+   * Fail-closed: once the router is committed (always true on any booted HTTP
+   * server), an empty, missing, unmatched or internal Livewire route is
+   * refused with 404 (`E_ROUTE_NOT_FOUND`) instead of silently skipping
+   * middleware.
+   */
+  protected async resolveRoute(ctx: HttpContext, memo: ComponentSnapshot['memo']) {
+    const router = await this.app.container.make('router')
+    if (!router.commited) {
+      return null
+    }
+
+    const path = typeof memo.path === 'string' ? memo.path : ''
+    const method = normalizeHttpMethod(memo.method)
+
+    if (!path || !path.startsWith('/') || isInternalLivewireRoute(path)) {
+      throw new errors.E_ROUTE_NOT_FOUND([method, path])
+    }
+
+    let hostname: string | undefined
+    if (router.usingDomains) {
+      const signedHost =
+        typeof memo.host === 'string' && memo.host.length > 0 ? memo.host.toLowerCase() : null
+      const requestHost = ctx.request.hostname()?.toLowerCase() ?? null
+
+      // Fail-closed: domain-scoped apps must match the exact signed hostname so
+      // a snapshot cannot be replayed across tenants or downgraded to root.
+      if (!signedHost || !requestHost || signedHost !== requestHost) {
+        throw new errors.E_ROUTE_NOT_FOUND([method, path])
+      }
+      hostname = signedHost
+    }
+
+    const shouldDecodeParam = path.includes('%')
+
+    let matched: ReturnType<typeof router.match> = null
+    try {
+      matched = router.match(path, method, shouldDecodeParam, hostname)
+    } catch {
+      matched = null
+    }
+
+    // The same route must still serve the path: a removed or renamed one would
+    // otherwise fall into a wildcard route with weaker middleware. Snapshots
+    // from <= 2.6.1 have no `memo.route`, so only static routes accept them.
+    const signedPattern = typeof memo.route === 'string' ? memo.route : path
+
+    if (
+      !matched ||
+      matched.route.pattern !== signedPattern ||
+      isInternalLivewireRoute(matched.route.pattern)
+    ) {
+      throw new errors.E_ROUTE_NOT_FOUND([method, path])
+    }
+
+    return matched
+  }
+
+  protected validateSnapshotShapeAndChecksum(snapshot: ComponentSnapshot): void {
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      '__lazyLoadToken' in snapshot ||
+      !snapshot.memo ||
+      typeof snapshot.memo !== 'object' ||
+      Array.isArray(snapshot.memo) ||
+      !snapshot.data ||
+      typeof snapshot.data !== 'object' ||
+      Array.isArray(snapshot.data)
+    ) {
+      throw errors.E_HTTP_REQUEST_ABORTED.invoke('This page has expired', 419)
+    }
     debug('fromSnapshot: restoring component=%s id=%s', snapshot.memo.name, snapshot.memo.id)
     this.checksum.verify(snapshot)
     debug('fromSnapshot: checksum verified for %s', snapshot.memo.name)
+  }
 
-    const router = await this.app.container.make('router')
-    const path = snapshot.memo.path
-    const route = path ? router.find(path) : null
+  /**
+   * Executes `work` inside the matched route's middleware `next()` pipeline
+   * with per-component isolation of `ctx` properties and `ctx.view` locals.
+   *
+   * Any AsyncLocalStorage scope, database transaction, error handler, or
+   * before/after logic opened around `await next()` wraps the entire component
+   * lifecycle (`hydrateProperties`, `hydrate`, `update`, `call`, `render`,
+   * `dehydrate`, and `snapshot`).
+   */
+  protected async runWithRouteMiddleware<T>(
+    ctx: HttpContext,
+    memo: ComponentSnapshot['memo'],
+    work: () => Promise<T>
+  ): Promise<T> {
+    const matched = await this.resolveRoute(ctx, memo)
+    if (!matched) {
+      return await work()
+    }
 
-    if (route) {
-      await route.middleware.runner().run((handler, next) => {
-        return typeof handler !== 'function' && !!handler.name
-          ? handler.handle(ctx.containerResolver, ctx, next, handler.args)
-          : next()
-      })
+    const restoreView = isolateContextView(ctx)
+    const savedDescriptors = captureContextDescriptors(ctx)
 
-      if (ctx.response.getStatus() >= 300) {
-        throw errors.E_HTTP_REQUEST_ABORTED.invoke(ctx.response.getBody(), ctx.response.getStatus())
-      }
+    ctx.params = matched.params
+    ctx.subdomains = matched.subdomains
+    ctx.route = matched.route
+    ctx.routeKey = matched.routeKey
+
+    let finalHandlerRan = false
+    let hasResult = false
+    let result!: T
+
+    try {
+      await matched.route.middleware
+        .runner()
+        .finalHandler(async () => {
+          if (isResponseInterrupted(ctx)) {
+            return
+          }
+          finalHandlerRan = true
+          result = await work()
+          hasResult = true
+        })
+        .run((handler, next) => {
+          if (typeof handler === 'function') {
+            return handler(ctx, next)
+          }
+          if ('args' in handler) {
+            return handler.handle(ctx.containerResolver, ctx, next, handler.args)
+          }
+          // Skip global router middleware (`router.use(...)`), which already
+          // ran on the incoming `POST /livewire/update` request.
+          return next()
+        })
+    } finally {
+      restoreContextDescriptors(ctx, savedDescriptors)
+      restoreView()
+    }
+
+    if (!finalHandlerRan || !hasResult || isResponseInterrupted(ctx)) {
+      throw new MiddlewareInterruptedException(ctx.response.getStatus(), ctx.response.getBody())
+    }
+
+    return result
+  }
+
+  protected async hydrateFromSnapshot(
+    ctx: HttpContext,
+    snapshot: ComponentSnapshot,
+    beforeHydrate?: () => Promise<void> | void
+  ): Promise<[Component, ComponentContext]> {
+    if (beforeHydrate) {
+      await beforeHydrate()
     }
 
     let data = snapshot['data']
@@ -387,7 +678,78 @@ export class RequestHandler {
 
     await this.snapshotManager.hydrateProperties(component, data, context)
 
-    return [component, context] as [Component, ComponentContext]
+    return [component, context]
+  }
+
+  async fromSnapshot(
+    ctx: HttpContext,
+    snapshot: ComponentSnapshot,
+    beforeHydrate?: () => Promise<void> | void
+  ) {
+    this.validateSnapshotShapeAndChecksum(snapshot)
+    return await this.runWithRouteMiddleware(ctx, snapshot.memo, () =>
+      this.hydrateFromSnapshot(ctx, snapshot, beforeHydrate)
+    )
+  }
+
+  /**
+   * Validates lazy-load lifecycle invariants and `__lazyLoad` tokens before
+   * property hydration or any `hydrate` hooks (such as `@form()` or
+   * `@reactive()`) execute, ensuring refused requests have zero side effects.
+   */
+  protected validateLazyLoadRequest(
+    ctx: HttpContext,
+    memo: Record<string, any>,
+    updates: Record<string, any>,
+    calls: ComponentCall[]
+  ): Record<string, any> | undefined {
+    const lazyLoaded = memo?.lazyLoaded
+
+    if (lazyLoaded === false) {
+      const hasPlainUpdates =
+        updates === undefined ||
+        (updates !== null && typeof updates === 'object' && !Array.isArray(updates))
+
+      if (!hasPlainUpdates || (updates && Object.keys(updates).length > 0)) {
+        throw errors.E_HTTP_REQUEST_ABORTED.invoke('This page has expired', 419)
+      }
+
+      const config = this.config || this.app?.config?.get<Config>('livewire', {}) || ({} as any)
+      const maxCalls = config.limits?.maxCalls ?? 20
+
+      if (
+        !Array.isArray(calls) ||
+        calls.length === 0 ||
+        calls.length > maxCalls ||
+        !calls.every((c) => c && typeof c === 'object' && c.method === '__lazyLoad')
+      ) {
+        throw errors.E_HTTP_REQUEST_ABORTED.invoke('This page has expired', 419)
+      }
+
+      let mountParams: Record<string, any> | undefined
+      for (const call of calls) {
+        const encoded = Array.isArray(call.params) ? call.params[0] : undefined
+        const verified = SupportLazyLoading.verifyToken(
+          this.checksum,
+          ctx,
+          { id: memo.id, name: memo.name },
+          encoded
+        )
+        mountParams ??= verified
+      }
+
+      return mountParams
+    }
+
+    if (
+      lazyLoaded !== true &&
+      Array.isArray(calls) &&
+      calls.some((c) => c && c.method === '__lazyLoad')
+    ) {
+      throw errors.E_HTTP_REQUEST_ABORTED.invoke('This page has expired', 419)
+    }
+
+    return undefined
   }
 
   async callMethods(
@@ -591,7 +953,25 @@ export class RequestHandler {
   ) {
     debug('mounting component %s with params %O and options %O', name, params, options)
 
-    const parent = getLivewireContext()?.context?.component ?? null
+    const outerLivewireContext = getLivewireContext()
+    const parent = outerLivewireContext?.context?.component ?? null
+    const parentPath =
+      typeof outerLivewireContext?.context?.memo?.path === 'string' &&
+      outerLivewireContext.context.memo.path.length > 0
+        ? outerLivewireContext.context.memo.path
+        : null
+    const parentMethod =
+      typeof outerLivewireContext?.context?.memo?.method === 'string' &&
+      outerLivewireContext.context.memo.method.length > 0
+        ? outerLivewireContext.context.memo.method.toUpperCase()
+        : null
+    const parentHost =
+      typeof outerLivewireContext?.context?.memo?.host === 'string' &&
+      outerLivewireContext.context.memo.host.length > 0
+        ? outerLivewireContext.context.memo.host.toLowerCase()
+        : null
+
+    const parentRoute = outerLivewireContext?.context?.memo?.route
 
     const eventBus = await this.eventBus()
     const hijack: { hijacked: boolean; html: string | null } = { hijacked: false, html: null }
@@ -606,7 +986,7 @@ export class RequestHandler {
     component.withSlots(slots, parent)
 
     let context = new ComponentContext(component, true)
-    let dataStore = getLivewireContext()?.dataStore ?? new DataStore(string.generateRandom(32))
+    let dataStore = outerLivewireContext?.dataStore ?? new DataStore(string.generateRandom(32))
     let features = this.getFeatures().map((Feature) => new Feature(component, this.app))
 
     return await livewireContext.run({ dataStore, context, features, ctx }, async () => {
@@ -614,7 +994,16 @@ export class RequestHandler {
         component.addDecorator(new Layout(options.layout.name))
       }
 
-      context.addMemo('path', ctx.request.url())
+      context.addMemo('path', parentPath ?? ctx.request.url())
+      context.addMemo('method', parentMethod ?? normalizeHttpMethod(ctx.request.method()))
+      const mountRoute = parentRoute ?? ctx.route?.pattern
+      if (mountRoute) {
+        context.addMemo('route', mountRoute)
+      }
+      const mountHost = parentHost ?? ctx.request.hostname()?.toLowerCase()
+      if (mountHost) {
+        context.addMemo('host', mountHost)
+      }
 
       await this.trigger('mount', component, params, options.key)
 
@@ -775,92 +1164,117 @@ export class RequestHandler {
     updates: Record<string, any>,
     calls: ComponentCall[]
   ) {
-    debug('updating component %s with updates %O and calls %O', snapshot.memo.name, updates, calls)
+    debug(
+      'updating component %s with updates %O and calls %O',
+      snapshot?.memo?.name,
+      updates,
+      calls
+    )
     let dataStore = getLivewireContext()?.dataStore ?? new DataStore(string.generateRandom(32))
     const clock = lifecycle.record ? new PhaseClock() : null
-    let [component, context] = await this.fromSnapshot(ctx, snapshot)
-    let features = this.getFeatures().map((Feature) => new Feature(component, this.app))
 
-    return await livewireContext.run({ dataStore, context, features, ctx }, async () => {
-      let data = snapshot.data
-      let memo = snapshot.memo
-      let path = snapshot.memo.path ?? ''
+    this.validateSnapshotShapeAndChecksum(snapshot)
 
-      context.addMemo('path', path)
+    return await this.runWithRouteMiddleware(ctx, snapshot.memo, async () => {
+      let verifiedLazyMountParams: Record<string, any> | undefined
+      let [component, context] = await this.hydrateFromSnapshot(ctx, snapshot, () => {
+        verifiedLazyMountParams = this.validateLazyLoadRequest(ctx, snapshot.memo, updates, calls)
+      })
+      let features = this.getFeatures().map((Feature) => new Feature(component, this.app))
 
-      await this.trigger('hydrate', component, memo, context)
-      clock?.lap('hydrate')
+      return await livewireContext.run({ dataStore, context, features, ctx }, async () => {
+        let data = snapshot.data
+        let memo = snapshot.memo
+        let path = snapshot.memo.path ?? ''
+        let method = normalizeHttpMethod(snapshot.memo.method)
 
-      await this.updateProperties(component, updates, data, context)
-      clock?.lap('update')
+        context.addMemo('path', path)
+        context.addMemo('method', method)
+        if (typeof memo.route === 'string') {
+          context.addMemo('route', memo.route)
+        }
+        if (typeof memo.host === 'string' && memo.host.length > 0) {
+          context.addMemo('host', memo.host.toLowerCase())
+        }
 
-      await this.callMethods(component, calls, context)
-      clock?.lap('call')
+        if (verifiedLazyMountParams !== undefined) {
+          store(component).set('verifiedLazyMountParams', verifiedLazyMountParams)
+        }
 
-      // handle declare properties, they should be set after mount
-      this.setOrUpdateComponentView(component, ctx)
+        await this.trigger('hydrate', component, memo, context)
+        clock?.lap('hydrate')
 
-      // Tell `SupportIslands` which island names *this* request is loading
-      // (via `wire:island`/`$wire.$island()`) before rendering — a lazy
-      // island renders its real content instead of the placeholder only
-      // when its name is in this set (or was already marked loaded in a
-      // prior request's memo).
-      store(component).set(
-        'loadingIslandNames',
-        new Set(calls.filter((c) => c.metadata?.island).map((c) => c.metadata!.island!.name))
-      )
+        await this.updateProperties(component, updates ?? {}, data, context)
+        clock?.lap('update')
 
-      // Finished HTML, never compiled again: see renderTemplate
-      let html = await this.render(component)
+        await this.callMethods(component, calls, context)
+        clock?.lap('call')
 
-      // Rendering still runs the whole template (the `island()` helper's
-      // side effect — recording into the store — only happens during a
-      // real render pass), but when every call in this request was
-      // island-scoped, only the matching fragment(s) go back to the
-      // client, not the full `html` effect — this is what gives
-      // `wire:island` its "only that island re-renders" behavior.
-      const islandCalls = calls.filter((c) => c.metadata?.island)
-      if (islandCalls.length > 0) {
-        const renderedIslands = store(component).get('renderedIslands') as Island[]
-        const fragments: string[] = []
+        // handle declare properties, they should be set after mount
+        this.setOrUpdateComponentView(component, ctx)
 
-        for (const call of islandCalls) {
-          const { name, mode } = call.metadata!.island!
-          for (const rendered of renderedIslands.filter((i) => i.name === name)) {
-            fragments.push(
-              new Island(rendered.name, rendered.content, rendered.componentId, mode).toHtml()
-            )
+        // Tell `SupportIslands` which island names *this* request is loading
+        // (via `wire:island`/`$wire.$island()`) before rendering — a lazy
+        // island renders its real content instead of the placeholder only
+        // when its name is in this set (or was already marked loaded in a
+        // prior request's memo).
+        store(component).set(
+          'loadingIslandNames',
+          new Set(calls.filter((c) => c.metadata?.island).map((c) => c.metadata!.island!.name))
+        )
+
+        // Finished HTML, never compiled again: see renderTemplate
+        let html = await this.render(component)
+
+        // Rendering still runs the whole template (the `island()` helper's
+        // side effect — recording into the store — only happens during a
+        // real render pass), but when every call in this request was
+        // island-scoped, only the matching fragment(s) go back to the
+        // client, not the full `html` effect — this is what gives
+        // `wire:island` its "only that island re-renders" behavior.
+        const islandCalls = calls.filter((c) => c.metadata?.island)
+        if (islandCalls.length > 0) {
+          const renderedIslands = store(component).get('renderedIslands') as Island[]
+          const fragments: string[] = []
+
+          for (const call of islandCalls) {
+            const { name, mode } = call.metadata!.island!
+            for (const rendered of renderedIslands.filter((i) => i.name === name)) {
+              fragments.push(
+                new Island(rendered.name, rendered.content, rendered.componentId, mode).toHtml()
+              )
+            }
+          }
+
+          if (fragments.length > 0) {
+            context.addEffect('islandFragments', fragments)
           }
         }
 
-        if (fragments.length > 0) {
-          context.addEffect('islandFragments', fragments)
+        const allCallsAreIslandScoped = calls.length > 0 && islandCalls.length === calls.length
+
+        if (html && !allCallsAreIslandScoped) {
+          context.addEffect('html', html)
         }
-      }
 
-      const allCallsAreIslandScoped = calls.length > 0 && islandCalls.length === calls.length
+        clock?.lap('render')
+        await this.trigger('dehydrate', component, context)
 
-      if (html && !allCallsAreIslandScoped) {
-        context.addEffect('html', html)
-      }
+        let newSnapshot = await this.snapshotManager.snapshot(component, context)
 
-      clock?.lap('render')
-      await this.trigger('dehydrate', component, context)
+        if (clock) {
+          clock.lap('dehydrate')
+          lifecycle.record?.(ctx, {
+            name: component.getName(),
+            id: component.getId(),
+            kind: 'update',
+            phases: clock.phases,
+            total: clock.total,
+          })
+        }
 
-      let newSnapshot = await this.snapshotManager.snapshot(component, context)
-
-      if (clock) {
-        clock.lap('dehydrate')
-        lifecycle.record?.(ctx, {
-          name: component.getName(),
-          id: component.getId(),
-          kind: 'update',
-          phases: clock.phases,
-          total: clock.total,
-        })
-      }
-
-      return [newSnapshot, context.effects] as [ComponentSnapshot, ComponentEffects]
+        return [newSnapshot, context.effects] as [ComponentSnapshot, ComponentEffects]
+      })
     })
   }
 }

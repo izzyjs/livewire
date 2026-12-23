@@ -21,10 +21,12 @@ export class Checksum {
     delete snapshot['checksum']
 
     const generated = this.generate(snapshot)
+    const checksumBuf = typeof checksum === 'string' ? Buffer.from(checksum) : null
+    const generatedBuf = Buffer.from(generated)
     const matches =
-      typeof checksum === 'string' &&
-      checksum.length === generated.length &&
-      timingSafeEqual(Buffer.from(checksum), Buffer.from(generated))
+      checksumBuf !== null &&
+      checksumBuf.length === generatedBuf.length &&
+      timingSafeEqual(checksumBuf, generatedBuf)
 
     debug('Checksum verify: match=%s', matches)
 

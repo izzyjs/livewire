@@ -196,6 +196,7 @@ test.group('SupportFileUploads', () => {
       },
     ])
     cleanup(() => app.terminate())
+    router.get('/upload-test', () => '')
     router.commit()
 
     const livewire = await app.container.make('livewire')
@@ -204,6 +205,7 @@ test.group('SupportFileUploads', () => {
     const ctx = new HttpContextFactory().create()
     const component = await livewire.new(ctx, 'upload-test')
     const context = new ComponentContext(component)
+    context.addMemo('path', '/upload-test')
     const dataStore = new DataStore('test-store')
     await livewireContext.run({ dataStore, context, features: [], ctx }, async () => {
       const snapshot = await livewire.snapshot(component, context)

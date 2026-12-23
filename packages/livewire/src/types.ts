@@ -48,6 +48,14 @@ export type ComponentMemo = {
    */
   method?: string
   /**
+   * Pattern of the route that mounted the component
+   */
+  route?: string
+  /**
+   * Request hostname where component was mounted (binds domain-scoped routes)
+   */
+  host?: string
+  /**
    * Child components
    */
   children?: ComponentSnapshot[]
