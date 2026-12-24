@@ -77,6 +77,17 @@ export function assertSafePath(path: string, segments: string[]): void {
 }
 
 /**
+ * Names that are never component state for the browser, whether or not the
+ * component currently has a value for them.
+ */
+export function isReservedProperty(component: object, name: string): boolean {
+  if (name.startsWith('__') || isPrototypeSegment(name)) return true
+  if (RESERVED_PROPERTIES.has(name)) return true
+  // A record is reloaded from its signed key; the browser never writes it
+  return isEntityProperty(component, name)
+}
+
+/**
  * Whether `name` is component state the client may write: an own, non
  * function property that is not framework plumbing. Accessors on the
  * prototype (`viewPath`, `__id`, ...) are never own properties, so they are
@@ -84,10 +95,7 @@ export function assertSafePath(path: string, segments: string[]): void {
  */
 export function isClientWritableProperty(component: object, name: string): boolean {
   if (typeof name !== 'string' || name.length === 0) return false
-  if (name.startsWith('__') || isPrototypeSegment(name)) return false
-  if (RESERVED_PROPERTIES.has(name)) return false
-  // A record is reloaded from its signed key; the browser never writes it
-  if (isEntityProperty(component, name)) return false
+  if (isReservedProperty(component, name)) return false
   // `@form()` declares its property as an accessor on the class prototype,
   // so it is component state without being an own property.
   if (isFormProperty(component, name)) return true

@@ -22,6 +22,7 @@ import {
   assignClientObject,
   clientCallableMethods,
   isClientWritableProperty,
+  isReservedProperty,
   UnsafeClientInputException,
 } from './utils/client_input.js'
 import { Component as ComponentClass } from './component.js'
@@ -29,6 +30,7 @@ import { Form } from './form.js'
 import Json from './features/support_json/json.js'
 import Locked from './features/support_locked_properties/locked.js'
 import { CannotUpdateLockedPropertyException } from './features/support_locked_properties/cannot_update_locked_property_exception.js'
+import { DECORATORS_KEY } from './features/support_decorators/handles_decorators.js'
 import { ucfirst } from './utils/string.js'
 import { DataStore, livewireContext, store } from './store.js'
 import { insertAttributesIntoHtmlRoot } from './utils/html.js'
@@ -158,6 +160,20 @@ function restoreContextDescriptors(
 }
 
 /**
+ * Browser-callable methods that write the property named by one of their
+ * arguments, and the position of that argument.
+ */
+const PROPERTY_NAME_ARGUMENT = new Map([
+  ['_finishUpload', 0],
+  ['_removeUpload', 0],
+  ['setPage', 1],
+  ['gotoPage', 1],
+  ['nextPage', 0],
+  ['previousPage', 0],
+  ['resetPage', 0],
+])
+
+/**
  * Routes owned by Livewire itself. A snapshot's `memo.path` must never resolve
  * back to one of these endpoints (for example, a child accidentally capturing
  * `POST /livewire/update`), because they do not carry the page's route
@@ -277,16 +293,74 @@ export class RequestHandler {
 
   /**
    * `@locked` properties refuse every client write: direct updates, nested
-   * paths (`owner.id`), `$set`, `$toggle` and `$sync`. Checked before the
-   * value is assigned, so a refused write leaves no trace on the component.
+   * paths (`owner.id`), `$set`, `$toggle`, `$sync`, uploads and pagination.
+   * Checked before the value is assigned, so a refused write leaves no trace
+   * on the component.
    */
-  protected assertNotLocked(component: Component, property: string) {
-    const decorators = (component as any).getDecorators?.() ?? []
-    for (const decorator of decorators) {
-      if (decorator instanceof Locked && decorator.name === property) {
-        throw new CannotUpdateLockedPropertyException(property)
-      }
+  protected assertNotLocked(component: Component, path: string) {
+    const locked = this.lockedProperty(component, path)
+    if (locked) throw new CannotUpdateLockedPropertyException(locked)
+  }
+
+  /**
+   * The `@locked` property that covers `path`, if any.
+   */
+  protected lockedProperty(component: Component, path: string): string | undefined {
+    const decorators = [...((component as any).getDecorators?.() ?? [])]
+
+    // getDecorators() only sees the concrete class; a lock declared on a
+    // parent class protects its subclasses too.
+    let prototype = Object.getPrototypeOf(component)
+    while (prototype) {
+      if (Object.hasOwn(prototype, DECORATORS_KEY)) decorators.push(...prototype[DECORATORS_KEY])
+      prototype = Object.getPrototypeOf(prototype)
     }
+
+    return decorators.find(
+      (decorator) =>
+        decorator instanceof Locked &&
+        (path === decorator.name || path.startsWith(`${decorator.name}.`))
+    )?.name
+  }
+
+  /**
+   * Same rules as `updates` for the methods in PROPERTY_NAME_ARGUMENT. A name
+   * the component has no value for yet (`declare photo`) is accepted. The name
+   * is compared as a string because that is how it is used as a property key.
+   */
+  protected assertWritableArgument(component: Component, method: string, params: any[]) {
+    if (method === '__dispatch') {
+      // The listener receives the event payload as its first argument
+      const [event, payload] = params ?? []
+      const listeners: Record<string, any> = (component as any).getListeners?.() ?? {}
+      if (Object.hasOwn(listeners, event)) {
+        this.assertWritableArgument(component, listeners[event], [payload])
+      }
+      return
+    }
+
+    const index = PROPERTY_NAME_ARGUMENT.get(method)
+    const name = index === undefined ? undefined : params?.[index]
+    if (name === undefined || name === null) return
+
+    const path = String(name)
+    const segments = path.split('.')
+    const property = segments[0]
+
+    assertSafePath(path, segments)
+
+    if (
+      isReservedProperty(component, property) ||
+      (property in component && !isClientWritableProperty(component, property)) ||
+      // Would replace the Form object itself
+      (segments.length === 1 && component[property] instanceof Form)
+    ) {
+      throw new UnsafeClientInputException(
+        `Livewire: property [${path}] cannot be updated from the browser`
+      )
+    }
+
+    this.assertNotLocked(component, path)
   }
 
   /**
@@ -368,7 +442,7 @@ export class RequestHandler {
         continue
       }
 
-      this.assertNotLocked(component, property)
+      this.assertNotLocked(component, key)
 
       let child = await this.snapshotManager.hydrateForUpdate(data, segments, updates[key], context)
 
@@ -403,7 +477,14 @@ export class RequestHandler {
 
         if (currentValue instanceof Form) {
           if (child && typeof child === 'object') {
-            assignClientObject(currentValue, child)
+            // Only the form's own fields: its proxy hands any other key over
+            // to the component, past the checks above.
+            const fields = Object.entries(child).filter(
+              ([name]) =>
+                currentValue.hasProperty(name) &&
+                !this.lockedProperty(component, `${property}.${name}`)
+            )
+            assignClientObject(currentValue, Object.fromEntries(fields))
           }
         } else {
           component[property] = child
@@ -787,6 +868,8 @@ export class RequestHandler {
           `Method \`${method}\` does not exist or is not callable on component ${component.getName()}`
         )
       }
+
+      this.assertWritableArgument(component, method, params)
 
       const decorators = (component as any).getDecorators?.() || []
       const isJsonAction = decorators.some((d: any) => d instanceof Json && d.name === method)

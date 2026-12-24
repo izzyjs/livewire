@@ -44,6 +44,8 @@ Reach for `@locked()` when you need to:
 
 `@locked()` (`packages/livewire/src/decorators/index.ts`) registers a `Locked` decorator (`packages/livewire/src/features/support_locked_properties/locked.ts`) on the property. On every incoming update, it checks the property name being written against the locked name — including "deep" paths like `postId.nested.key` — and throws `CannotUpdateLockedPropertyException` (`Cannot update locked property: [postId]`) whenever they match. Updates to any other property, even one with a similar name (`count` vs `count2`), pass through untouched.
 
+The same check covers file uploads and the `WithPagination` methods. A lock also applies to subclasses of the component that declares it, and it can be used on the fields of a [Form Object](forms).
+
 ## Why not just use a private property?
 
 You might wonder why you can't just keep sensitive data in a private property instead.
