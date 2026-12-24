@@ -3,6 +3,7 @@ import { type HttpContext } from '@adonisjs/core/http'
 import { type Component } from './component.js'
 import type ComponentContext from './component_context.js'
 import { getLivewireContext } from './store.js'
+import { keepHttpError } from './plugins/edge/keep_http_errors.js'
 import { Checksum } from './checksum.js'
 import { Secret } from '@adonisjs/core/helpers'
 import type { Config } from './define_config.js'
@@ -383,7 +384,11 @@ export default class Livewire {
     options: MountOptions = {},
     slots: Record<string, string> = {}
   ) {
-    return this.#requestHandler.mount(ctx, name, params, options, slots)
+    try {
+      return await this.#requestHandler.mount(ctx, name, params, options, slots)
+    } catch (error) {
+      throw keepHttpError(error)
+    }
   }
 
   async new(ctx: HttpContext, name: string, id: string | null = null) {
