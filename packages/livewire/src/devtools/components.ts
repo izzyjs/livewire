@@ -39,9 +39,17 @@ export async function componentMeta(
       ? Ctor.prototype[DECORATORS_KEY]
       : []
     for (const decorator of decorators) {
-      if (decorator instanceof Locked) meta.locked.push(decorator.name)
-      else if (decorator instanceof Computed) meta.computed.push(decorator.name)
+      if (decorator instanceof Computed) meta.computed.push(decorator.name)
     }
+    // Unlike other decorators, `@locked()` also applies to subclasses
+    const locked = new Set<string>()
+    for (let proto = Ctor.prototype; proto; proto = Object.getPrototypeOf(proto)) {
+      if (!Object.hasOwn(proto, DECORATORS_KEY)) continue
+      for (const decorator of proto[DECORATORS_KEY]) {
+        if (decorator instanceof Locked) locked.add(decorator.name)
+      }
+    }
+    meta.locked = [...locked]
   } catch {}
   return meta
 }

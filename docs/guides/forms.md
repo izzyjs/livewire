@@ -137,6 +137,9 @@ export default class ContactPage extends Component {
 
 The `@form()` decorator automatically instantiates the `ContactForm` object, registers its validation schemas with the parent component, and proxies property changes and validation errors seamlessly.
 
+> [!info]
+> The browser can only update fields the form knows about: those with `@validate()` or an initial value (`note = ''`). A field with only `declare` is ignored. Fields marked `@locked()` are never updated from the browser.
+
 ## Binding Form Fields in Edge Templates
 
 In your Edge template, bind input elements to form properties using dot notation (`wire:model="form.<field>"`):

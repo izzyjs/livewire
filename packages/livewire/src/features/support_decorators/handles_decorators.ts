@@ -6,7 +6,7 @@ import { type Constructor } from '../../types.js'
  * Symbol to store decorators on both prototype (for class decorators)
  * and instance (for runtime-added decorators)
  */
-const DECORATORS_KEY = Symbol.for('livewire:decorators')
+export const DECORATORS_KEY = Symbol.for('livewire:decorators')
 const INSTANCE_DECORATORS_KEY = Symbol.for('livewire:instance-decorators')
 const CLASS_DECORATOR_INSTANCES_KEY = Symbol.for('livewire:class-decorator-instances')
 

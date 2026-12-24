@@ -67,6 +67,10 @@ export default class GalleryUpload extends Component {
 </form>
 ```
 
+## Uploading to a Form Object
+
+File inputs can also be bound to a field of a [Form Object](forms), such as `wire:model="form.avatar"`. Give the field an initial value (`avatar: TemporaryUploadedFile | null = null`) or decorate it with `@validate()`.
+
 ## Previewing Image Uploads (`temporaryUrl`)
 
 Use `await photo.temporaryUrl()` to generate temporary signed preview URLs for uploaded images:

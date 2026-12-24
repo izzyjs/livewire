@@ -2,6 +2,7 @@ import 'reflect-metadata'
 import { FORM_METHODS, registerFormClass } from './features/support_form_objects/constants.js'
 import type { BaseComponent } from './base_component.js'
 import { type Decorator } from './features/support_decorators/decorator.js'
+import Locked from './features/support_locked_properties/locked.js'
 import { type InferValidationReturnType } from './features/support_validation/types.js'
 import { type Component } from './component.js'
 import { type HttpContext } from '@adonisjs/core/http'
@@ -370,6 +371,9 @@ export abstract class Form {
       // Prefix the property name: "title" -> "form.title"
       if ('propertyName' in cloned) {
         cloned.propertyName = `${prefix}.${cloned.propertyName}`
+      }
+      if (cloned instanceof Locked) {
+        cloned.name = `${prefix}.${cloned.name}`
       }
 
       // Add to component's decorators
