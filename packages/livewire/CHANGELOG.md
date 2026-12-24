@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.7.2
+
+### Patch Changes
+
+- [#47](https://github.com/izzyjs/livewire/pull/47) [`a4a75a8`](https://github.com/izzyjs/livewire/commit/a4a75a813faa76f67b0d3ba4eafaebe9eed841d3) Thanks [@lncitador](https://github.com/lncitador)! - HTTP client errors (4xx) thrown while a component renders keep their class and status: from a `@computed()`, a method called in the template, an Edge component, or a child component. They used to reach the exception handler as a 500, because Edge rethrows template errors with the message only.
+
 ## 2.7.1
 
 ### Patch Changes
