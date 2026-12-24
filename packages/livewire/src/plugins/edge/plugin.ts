@@ -1,4 +1,5 @@
 import type { PluginFn } from 'edge.js/types'
+import { installHttpErrorPassthrough } from './keep_http_errors.js'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -186,6 +187,7 @@ export const edgePluginLivewire = (
           : []
       return names.length > 0 ? awaitComputedReads(value.compiled, names) : value.compiled
     })
+    installHttpErrorPassthrough()
     debug('Livewire Edge.js plugin registered successfully')
   }
 }
