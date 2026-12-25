@@ -271,6 +271,8 @@ Calling `this.skipRender()` optimizes performance by returning a lightweight upd
 
 An exception thrown by an action fails the request and goes to your AdonisJS exception handler, unless something on the way calls `stopPropagation()`. Then the request goes on: the remaining actions run and the component renders.
 
+Validation errors are the exception to this: they never fail the request, see [Validation Errors From Services](validation#validation-errors-from-services).
+
 It is offered in this order:
 
 1. `exception()` on the component.
