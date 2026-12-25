@@ -1,5 +1,18 @@
 # adonisjs-livewire
 
+## 2.8.0
+
+### Minor Changes
+
+- [#49](https://github.com/izzyjs/livewire/pull/49) [`283c905`](https://github.com/izzyjs/livewire/commit/283c905348d7554536d2be834d8a1c3fe89f4f8b) Thanks [@lncitador](https://github.com/lncitador)! - - Validate nested client writes more strictly, with the new `limits.maxArrayLength` option. Upgrading is recommended.
+  - Call `exception(error, stopPropagation)` on components, decorators and component hooks when an action throws, as Livewire does. The unused `SupportValidation.exception` was removed.
+  - `validate()`, `validateUsing()`, Form Objects and real-time validation use the i18n messages of the request.
+  - Writing a nested key into a `null` property creates an object instead of failing.
+  - An exception may declare `handleLivewire(component, stopPropagation)` to show itself in the component, as `handle` does for HTTP responses.
+  - A VineJS validation error thrown by an action reaches the error bag of the same render.
+  - `@inject()` on `mount`, actions, event listeners and computed properties resolves services from the request's container. Values sent by the browser only fill the other parameters.
+  - `livewire.test()` injects too, and runs `exception()` and `handleLivewire()` as a request does.
+
 ## 2.7.2
 
 ### Patch Changes
