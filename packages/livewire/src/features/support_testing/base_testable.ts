@@ -1,3 +1,5 @@
+import { callWithDependencies, stoppedByOwnHandlers } from '../../utils/invoke.js'
+import { recordThrownValidationErrors } from '../../utils/validation_options.js'
 import Macroable from '@poppinss/macroable'
 import { type Component } from '../../component.js'
 import {
@@ -394,7 +396,7 @@ export class BaseTestable extends Macroable {
     }
 
     if (this.hasMethod(component, 'mount')) {
-      await (component as any).mount(...params)
+      await callWithDependencies(component, 'mount', params)
     }
 
     await this.#updateComponentState(component, this.#componentContext)
@@ -441,13 +443,19 @@ export class BaseTestable extends Macroable {
     }
 
     try {
-      await component[method](...params)
+      await callWithDependencies(component, method, params)
     } catch (error: any) {
       // Same as an HTTP request: `validate()` has already filled the error
       // bag before rethrowing, so the action simply ends there and
       // `assertHasErrors()` can inspect the bag.
-      if (error?.code !== 'E_VALIDATION_ERROR') {
-        throw error
+      let stopped = false
+      const stopPropagation = () => {
+        stopped = true
+      }
+      const handled = await stoppedByOwnHandlers(component, error, stopPropagation, () => stopped)
+      if (!handled) {
+        if (error?.code !== 'E_VALIDATION_ERROR') throw error
+        recordThrownValidationErrors(component, error)
       }
     }
     await this.#updateComponentState(component, this.#componentContext)

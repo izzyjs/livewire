@@ -1,4 +1,5 @@
-import { recordedValidationErrors } from './utils/validation_options.js'
+import { callWithDependencies, stoppedByOwnHandlers } from './utils/invoke.js'
+import { recordThrownValidationErrors } from './utils/validation_options.js'
 import type { ApplicationService } from '@adonisjs/core/types'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Component } from './component.js'
@@ -846,21 +847,6 @@ export class RequestHandler {
   }
 
   /**
-   * PHP parity: a `ValidationException` thrown anywhere in an action, by a
-   * service for instance, reaches the error bag of the same render.
-   */
-  protected addThrownValidationErrors(component: Component, error: any) {
-    if (recordedValidationErrors.has(error) || !Array.isArray(error.messages)) return
-
-    const bag: Record<string, string[]> = {}
-    for (const { field, message } of error.messages) {
-      bag[field] ??= []
-      bag[field].push(message)
-    }
-    ;(component as any).setErrorBag?.(bag)
-  }
-
-  /**
    * PHP parity: `exception($e, $stopPropagation)`. The component is asked first,
    * then the exception itself (as `handle` does in AdonisJS), then decorators and
    * component hooks. Stopped, the request goes on and renders.
@@ -871,15 +857,7 @@ export class RequestHandler {
       stopped = true
     }
 
-    const hooked = component as Component & {
-      exception?: (error: unknown, stopPropagation: () => void) => unknown
-    }
-    await hooked.exception?.(error, stopPropagation)
-
-    const selfHandled = error as {
-      handleLivewire?: (component: Component, stopPropagation: () => void) => unknown
-    } | null
-    if (!stopped) await selfHandled?.handleLivewire?.(component, stopPropagation)
+    await stoppedByOwnHandlers(component, error, stopPropagation, () => stopped)
     if (!stopped) await this.trigger('exception', component, error, stopPropagation)
 
     return stopped
@@ -996,8 +974,7 @@ export class RequestHandler {
           returns.push(null)
           returnsMeta.push(null)
         } else if (typeof (component as any)[method] === 'function') {
-          //@ts-ignore
-          let result = await component[method](...params)
+          let result = await callWithDependencies(component, method, params)
           returns.push(result)
           returnsMeta.push(null)
         } else {
@@ -1059,7 +1036,7 @@ export class RequestHandler {
           }
         } else {
           if ((error as any).code === 'E_VALIDATION_ERROR') {
-            this.addThrownValidationErrors(component, error)
+            recordThrownValidationErrors(component, error)
             //@ts-ignore
             component.ctx.session?.flashValidationErrors(error)
           } else if ((error as any).code === 'E_INVALID_CREDENTIALS') {
@@ -1194,7 +1171,7 @@ export class RequestHandler {
           }
 
           //@ts-ignore
-          await component.mount(...resolvedParams)
+          await callWithDependencies(component, 'mount', resolvedParams)
         } else {
           for (let paramKey in params) {
             if (paramKey in component) {

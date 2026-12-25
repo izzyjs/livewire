@@ -14,3 +14,18 @@ export function validationOptions(ctx: any) {
  * throws it.
  */
 export const recordedValidationErrors = new WeakSet<object>()
+
+/**
+ * PHP parity: a `ValidationException` thrown anywhere in an action, by a
+ * service for instance, reaches the error bag of the same render.
+ */
+export function recordThrownValidationErrors(component: any, error: any) {
+  if (recordedValidationErrors.has(error) || !Array.isArray(error.messages)) return
+
+  const bag: Record<string, string[]> = {}
+  for (const { field, message } of error.messages) {
+    bag[field] ??= []
+    bag[field].push(message)
+  }
+  component.setErrorBag?.(bag)
+}

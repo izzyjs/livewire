@@ -1,3 +1,4 @@
+import { callWithDependencies } from '../../utils/invoke.js'
 import ComponentHook from '../../component_hook.js'
 import { store } from '../../store.js'
 
@@ -16,7 +17,7 @@ export class SupportEvents extends ComponentHook {
         .find((l) => l.name === name)
 
       if (ev && typeof this.component[ev.event] === 'function') {
-        await this.component[ev.event](args)
+        await callWithDependencies(this.component, ev.event, [args])
       }
 
       const listeners = this.component.getListeners()
@@ -27,7 +28,7 @@ export class SupportEvents extends ComponentHook {
       const ev2 = listeners[name]
       if (typeof this.component[ev2] !== 'function') return
 
-      await this.component[ev2](args)
+      await callWithDependencies(this.component, ev2, [args])
     }
   }
 

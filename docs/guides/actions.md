@@ -59,6 +59,46 @@ export default class PostList extends Component {
 
 > ⚠️ **Security warning**: Action parameters sent from the browser are just like any other HTTP request input — a malicious user can open DevTools and call `$wire.deletePost(999)` with an ID they don't own. Always re-check authorization/ownership *inside* the action itself; never assume a parameter is safe just because the UI only renders a button for the owner.
 
+## Dependency Injection
+
+As in Livewire, `mount`, actions, event listeners and computed properties may ask for services. Add AdonisJS's `@inject()` to the method and type the parameter with the class:
+
+```ts
+import { inject } from '@adonisjs/core'
+import { Component, computed } from 'adonisjs-livewire'
+import CompanyService from '#services/companies'
+
+export default class Companies extends Component {
+  @inject()
+  async mount(params: { id?: string }, companies: CompanyService) {}
+
+  @inject()
+  async remove(id: string, companies: CompanyService) {
+    await companies.delete(id)
+  }
+
+  @computed()
+  @inject()
+  async rows(companies?: CompanyService) {
+    return companies!.list()
+  }
+}
+```
+
+```edge
+<button wire:click="remove('42')">Remove</button>
+```
+
+Services come from the request's container, so they may depend on `HttpContext`.
+
+**What the page sends never takes the place of a service.** Parameters typed with a class are filled by the container; the values of `wire:click` go, in order, to the other ones. In `remove(id, companies)`, a second value sent by the browser is ignored.
+
+- Import the class as a value: with `import type` there is nothing left at runtime to resolve, and the parameter counts as a value of the page.
+- `string`, `number`, `boolean`, plain objects and arrays are values of the page. So are Lucid models, which [route model binding](properties) resolves.
+- Treat those values as untrusted, as without injection.
+- A method without `@inject()` is called with the values of the page only, as before.
+- There is no constructor injection: the constructor belongs to Livewire.
+
 ## Event Modifiers
 
 Enhance event listeners using modifiers:
