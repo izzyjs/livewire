@@ -1,3 +1,4 @@
+import { validationOptions } from '../../utils/validation_options.js'
 import ComponentHook from '../../component_hook.js'
 import type ComponentContext from '../../component_context.js'
 
@@ -62,64 +63,6 @@ export class SupportValidation extends ComponentHook {
   }
 
   /**
-   * Handle exception - catch ValidationException and set error bag
-   */
-  async exception(...params: any[]): Promise<void> {
-    const [error, stopPropagation] = params
-    const isValidationError =
-      error?.name === 'ValidationException' ||
-      error?.constructor?.name === 'ValidationException' ||
-      error?.code === 'E_VALIDATION_FAILURE' ||
-      (error?.messages && typeof error.messages === 'object') ||
-      (error?.response?.body?.errors && typeof error.response.body.errors === 'object')
-
-    if (!isValidationError) {
-      return
-    }
-
-    const component = this.component as any
-    let errorMessages: Record<string, string[]> = {}
-
-    if (error.messages) {
-      errorMessages = this.normalizeErrorMessages(error.messages)
-    } else if (error.response?.body?.errors) {
-      errorMessages = this.normalizeErrorMessages(error.response.body.errors)
-    } else if (error.errors) {
-      errorMessages = this.normalizeErrorMessages(error.errors)
-    } else if (error.validator?.errors) {
-      const validatorErrors = error.validator.errors
-      if (typeof validatorErrors.toJSON === 'function') {
-        errorMessages = this.normalizeErrorMessages(validatorErrors.toJSON())
-      } else {
-        errorMessages = this.normalizeErrorMessages(validatorErrors)
-      }
-    }
-
-    if (typeof component.setErrorBag === 'function' && Object.keys(errorMessages).length > 0) {
-      component.setErrorBag(errorMessages)
-    }
-
-    if (typeof stopPropagation === 'function') {
-      stopPropagation()
-    }
-  }
-
-  /**
-   * Normalize error messages to consistent format
-   */
-  private normalizeErrorMessages(messages: any): Record<string, string[]> {
-    const normalized: Record<string, string[]> = {}
-    for (const [field, messageOrArray] of Object.entries(messages)) {
-      if (Array.isArray(messageOrArray)) {
-        normalized[field] = messageOrArray.map(String)
-      } else if (messageOrArray) {
-        normalized[field] = [String(messageOrArray)]
-      }
-    }
-    return normalized
-  }
-
-  /**
    * Handle property update - validate property if it has @validate decorator with onUpdate: true
    */
   async update(
@@ -170,7 +113,11 @@ export class SupportValidation extends ComponentHook {
       })
 
       // Validate only this field
-      await vine.validate({ schema: partialSchema, data: { [propertyName]: propertyValue } })
+      await vine.validate({
+        schema: partialSchema,
+        data: { [propertyName]: propertyValue },
+        ...validationOptions((component as any).ctx),
+      })
 
       // Clear error for this field if validation passes
       if (typeof component.resetErrorBag === 'function') {

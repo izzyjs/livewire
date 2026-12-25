@@ -1,3 +1,5 @@
+import { callWithDependencies, stoppedByOwnHandlers } from './utils/invoke.js'
+import { recordThrownValidationErrors } from './utils/validation_options.js'
 import type { ApplicationService } from '@adonisjs/core/types'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Component } from './component.js'
@@ -19,6 +21,7 @@ import ComponentContext from './component_context.js'
 import string from '@adonisjs/core/helpers/string'
 import {
   assertSafePath,
+  assertWritableKey,
   assignClientObject,
   clientCallableMethods,
   isClientWritableProperty,
@@ -385,6 +388,15 @@ export class RequestHandler {
     // Try to get a synthesizer for this target
     const synth = this.snapshotManager.tryGetSynthesizerByTarget(target, context, path)
 
+    const config = this.config || this.app?.config?.get<Config>('livewire', {}) || ({} as any)
+    assertWritableKey(
+      target,
+      property,
+      leafValue,
+      `${baseProperty}.${path}`,
+      config.limits?.maxArrayLength ?? 10_000
+    )
+
     let toSet: any
     if (isLastSegment) {
       toSet = leafValue
@@ -463,7 +475,8 @@ export class RequestHandler {
       }
 
       if (segments.length > 1) {
-        const propertyValue = component[property]
+        // An empty property becomes an object, as an empty nested value does
+        const propertyValue = component[property] ?? {}
         component[property] = await this.recursivelySetValue(
           property,
           propertyValue,
@@ -833,6 +846,23 @@ export class RequestHandler {
     return undefined
   }
 
+  /**
+   * PHP parity: `exception($e, $stopPropagation)`. The component is asked first,
+   * then the exception itself (as `handle` does in AdonisJS), then decorators and
+   * component hooks. Stopped, the request goes on and renders.
+   */
+  protected async stoppedByExceptionHook(component: Component, error: unknown) {
+    let stopped = false
+    const stopPropagation = () => {
+      stopped = true
+    }
+
+    await stoppedByOwnHandlers(component, error, stopPropagation, () => stopped)
+    if (!stopped) await this.trigger('exception', component, error, stopPropagation)
+
+    return stopped
+  }
+
   async callMethods(
     component: Component,
     calls: ComponentCall[],
@@ -944,8 +974,7 @@ export class RequestHandler {
           returns.push(null)
           returnsMeta.push(null)
         } else if (typeof (component as any)[method] === 'function') {
-          //@ts-ignore
-          let result = await component[method](...params)
+          let result = await callWithDependencies(component, method, params)
           returns.push(result)
           returnsMeta.push(null)
         } else {
@@ -954,6 +983,12 @@ export class RequestHandler {
         }
       } catch (error: any) {
         debug('callMethods: ERROR in method=%s error=%O', method, error)
+
+        if (await this.stoppedByExceptionHook(component, error)) {
+          returns.push(null)
+          returnsMeta.push(null)
+          continue
+        }
 
         if (isJsonAction) {
           const isValError =
@@ -1001,6 +1036,7 @@ export class RequestHandler {
           }
         } else {
           if ((error as any).code === 'E_VALIDATION_ERROR') {
+            recordThrownValidationErrors(component, error)
             //@ts-ignore
             component.ctx.session?.flashValidationErrors(error)
           } else if ((error as any).code === 'E_INVALID_CREDENTIALS') {
@@ -1135,7 +1171,7 @@ export class RequestHandler {
           }
 
           //@ts-ignore
-          await component.mount(...resolvedParams)
+          await callWithDependencies(component, 'mount', resolvedParams)
         } else {
           for (let paramKey in params) {
             if (paramKey in component) {

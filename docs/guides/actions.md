@@ -59,6 +59,46 @@ export default class PostList extends Component {
 
 > ⚠️ **Security warning**: Action parameters sent from the browser are just like any other HTTP request input — a malicious user can open DevTools and call `$wire.deletePost(999)` with an ID they don't own. Always re-check authorization/ownership *inside* the action itself; never assume a parameter is safe just because the UI only renders a button for the owner.
 
+## Dependency Injection
+
+As in Livewire, `mount`, actions, event listeners and computed properties may ask for services. Add AdonisJS's `@inject()` to the method and type the parameter with the class:
+
+```ts
+import { inject } from '@adonisjs/core'
+import { Component, computed } from 'adonisjs-livewire'
+import CompanyService from '#services/companies'
+
+export default class Companies extends Component {
+  @inject()
+  async mount(params: { id?: string }, companies: CompanyService) {}
+
+  @inject()
+  async remove(id: string, companies: CompanyService) {
+    await companies.delete(id)
+  }
+
+  @computed()
+  @inject()
+  async rows(companies?: CompanyService) {
+    return companies!.list()
+  }
+}
+```
+
+```edge
+<button wire:click="remove('42')">Remove</button>
+```
+
+Services come from the request's container, so they may depend on `HttpContext`.
+
+**What the page sends never takes the place of a service.** Parameters typed with a class are filled by the container; the values of `wire:click` go, in order, to the other ones. In `remove(id, companies)`, a second value sent by the browser is ignored.
+
+- Import the class as a value: with `import type` there is nothing left at runtime to resolve, and the parameter counts as a value of the page.
+- `string`, `number`, `boolean`, plain objects and arrays are values of the page. So are Lucid models, which [route model binding](pages#using-route-model-binding) resolves; `@bind()` and `@inject()` may sit on the same `mount`.
+- Treat those values as untrusted, as without injection.
+- A method without `@inject()` is called with the values of the page only, as before.
+- There is no constructor injection: the constructor belongs to Livewire.
+
 ## Event Modifiers
 
 Enhance event listeners using modifiers:
@@ -267,10 +307,91 @@ export default class AnalyticsTracker extends Component {
 
 Calling `this.skipRender()` optimizes performance by returning a lightweight update response without HTML payload.
 
+## Handling Exceptions
+
+An exception thrown by an action fails the request and goes to your AdonisJS exception handler, unless something on the way calls `stopPropagation()`. Then the request goes on: the remaining actions run and the component renders.
+
+Validation errors are the exception to this: they never fail the request, see [Validation Errors From Services](validation#validation-errors-from-services).
+
+It is offered in this order:
+
+1. `exception()` on the component.
+2. `handleLivewire()` on the exception itself.
+3. `exception()` on the component's decorators and on component hooks.
+4. `app/exceptions/handler.ts`, as any other request.
+
+### In the component
+
+Like Livewire's `exception($e, $stopPropagation)`, for what only one screen knows how to treat:
+
+```ts
+import { Component } from 'adonisjs-livewire'
+import { DuplicatedDocument } from '#exceptions/duplicated_document'
+
+export default class CreateCompany extends Component {
+  async exception(error: unknown, stopPropagation: () => void) {
+    if (!(error instanceof DuplicatedDocument)) return
+
+    this.addError('document', 'Already registered')
+    stopPropagation()
+  }
+}
+```
+
+### In the exception
+
+As AdonisJS lets an exception declare `handle(error, ctx)`, an exception can declare how it shows in a component, once for every screen:
+
+```ts
+import { Exception } from '@adonisjs/core/exceptions'
+import type { Component } from 'adonisjs-livewire'
+
+export class BusinessError extends Exception {
+  static status = 422
+
+  constructor(readonly fields: Record<string, string>) {
+    super('Invalid input')
+  }
+
+  handleLivewire(component: Component, stopPropagation: () => void) {
+    for (const [field, message] of Object.entries(this.fields)) {
+      component.addError(field, message)
+    }
+    stopPropagation()
+  }
+}
+```
+
+The components stay free of `try`/`catch`:
+
+```ts
+export default class CreateCompany extends Component {
+  document = ''
+
+  async save() {
+    await companies.create({ document: this.document }) // may throw BusinessError
+    this.redirect('/companies')
+  }
+}
+```
+
+The method is `handleLivewire`, not `handle`: `handle` writes an HTTP response, while here the component has to render again. Leave out `stopPropagation()` for what should still reach the exception handler, such as a 403 or a 404:
+
+```ts
+handleLivewire(component: Component, stopPropagation: () => void) {
+  if (this.status !== 422) return
+
+  component.addError('document', this.message)
+  stopPropagation()
+}
+```
+
+Actions after the failing one still run. Code that follows the throw inside the failing action does not.
+
 ## Security Concerns & Call Limits
 
 1. **Always authorize inside the action**: The client fully controls which action is called and with what parameters — hiding a button in the template does not stop someone from invoking the underlying method directly via `$wire`. Check ownership/permissions with your normal authorization logic (a policy, a `bouncer` check, a manual query) at the top of every action that mutates or reads sensitive data.
-2. **Public Methods Only**: Only public instance methods declared on component classes can be called via actions. `render()` and any method whose name starts with an underscore (`_`) are excluded from the callable list (a small set of internal upload-handling methods are explicitly allow-listed back in). Note that TypeScript's `private`/`protected` keywords are compile-time only and do **not** hide a method from this check at runtime — the underscore prefix (`_helper()`) is the only convention actually enforced here, so use it for any method that must never be reachable as an action.
+2. **Public Methods Only**: Only public instance methods declared on component classes can be called via actions. `render()` and any method whose name starts with an underscore (`_`) are excluded from the callable list (a small set of internal upload-handling methods are explicitly allow-listed back in). Note that TypeScript's `private`/`protected` keywords are compile-time only and do **not** hide a method from this check at runtime — name a method `_helper()`, `$helper()` or `#helper()` when it must never be reachable as an action.
 3. **Call Limit per Request**: To protect against request flooding, the maximum number of method calls allowed per single request is enforced via configuration (`config.limits.maxCalls`, default `10`):
 
 ```ts

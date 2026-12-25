@@ -1,3 +1,4 @@
+import { recordedValidationErrors, validationOptions } from '../../utils/validation_options.js'
 import type { Constructor } from '../../types.js'
 import type { BaseComponent } from '../../base_component.js'
 import { store } from '../../store.js'
@@ -496,13 +497,18 @@ export function HandlesValidation<T extends Constructor<BaseComponent>>(Base: T)
       const dataToValidate = data ?? this.#getComponentData()
 
       try {
-        const validated = await vine.validate({ schema, data: dataToValidate })
+        const validated = await vine.validate({
+          schema,
+          data: dataToValidate,
+          ...validationOptions((this as any).ctx),
+        })
         this.resetErrorBag()
         return validated
       } catch (error: any) {
         // Convert Vine.js errors to error bag format
         const errorMessages = this.#extractVineErrors(error)
         this.setErrorBag(errorMessages)
+        recordedValidationErrors.add(error)
         throw error
       }
     }

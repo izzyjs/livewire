@@ -1,3 +1,4 @@
+import { inject } from '@adonisjs/core'
 import { test } from '@japa/runner'
 import { HttpContextFactory } from '@adonisjs/core/factories/http'
 import { Component } from '../../src/component.js'
@@ -9,6 +10,34 @@ import { computed } from '../../src/decorators/index.js'
 /**
  * Test component for testing feature
  */
+class Voice {
+  say() {
+    return 'from the container'
+  }
+}
+
+class ServiceComponent extends Component {
+  said = ''
+
+  @inject()
+  async save(voice: Voice) {
+    this.said = voice.say()
+  }
+
+  refuse() {
+    throw Object.assign(new Error('refused'), {
+      handleLivewire: (component: ServiceComponent, stopPropagation: () => void) => {
+        component.said = 'handled'
+        stopPropagation()
+      },
+    })
+  }
+
+  async render() {
+    return this.view.renderRaw('<div>{{ said }}</div>')
+  }
+}
+
 class TestingComponent extends Component {
   name = ''
   count = 0
@@ -534,6 +563,14 @@ test.group('Livewire.test() fluent setup', (group) => {
     livewire = await app.container.make('livewire')
 
     return () => app.terminate()
+  })
+
+  test('call() injects services and runs the exception handlers', async ({ assert }) => {
+    const injected = await livewire.test(ServiceComponent).call('save')
+    assert.equal(injected.get('said'), 'from the container')
+
+    const refused = await livewire.test(ServiceComponent).call('refuse')
+    assert.equal(refused.get('said'), 'handled')
   })
 
   test('withCookie should apply the cookie to the test request', async ({ assert }) => {

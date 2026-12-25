@@ -1,3 +1,4 @@
+import { callWithDependencies } from '../../utils/invoke.js'
 import { Decorator } from '../support_decorators/decorator.js'
 import { CannotCallComputedDirectlyException } from './cannot_call_computed_directly_exception.js'
 import { defaultCacheStore, type CacheStore } from './cache_store.js'
@@ -93,7 +94,7 @@ export default class Computed extends Decorator {
       }
 
       // 3. Compute
-      const result = await this.component[this.method]()
+      const result = await callWithDependencies(this.component, this.method)
       this.requestCachedValue = result
 
       // 4. Store in app cache if cache: true

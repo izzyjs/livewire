@@ -1,3 +1,4 @@
+import { callWithDependencies } from '../../utils/invoke.js'
 import { Secret } from '@adonisjs/core/helpers'
 import { errors } from '@adonisjs/core/http'
 import string from '@adonisjs/core/helpers/string'
@@ -328,7 +329,7 @@ export class SupportLazyLoading extends ComponentHook {
       }
 
       // @ts-ignore
-      await component.mount(...resolvedParams)
+      await callWithDependencies(component, 'mount', resolvedParams)
     } else {
       // If no mount method, assign params directly to properties
       for (const paramKey in params) {
