@@ -9,6 +9,10 @@ import { Decorator } from '../support_decorators/decorator.js'
  * only, same as the Json and Renderless decorators' call() hooks.
  */
 export default class Transition extends Decorator {
+  get dropsOnOverride() {
+    return true
+  }
+
   constructor(
     public name: string,
     public type?: string,

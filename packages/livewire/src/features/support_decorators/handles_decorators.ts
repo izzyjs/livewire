@@ -17,17 +17,15 @@ export function HandlesDecorators<T extends Constructor<BaseComponent>>(Base: T)
      * Get all decorators from both prototype chain and instance
      */
     getDecorators(): Decorator[] {
-      // Get prototype decorators (set by @computed, @on, etc. decorators)
-      const prototypeDecorators = collectDecorators(this.constructor.prototype, DECORATORS_KEY)
-
       // Decorators registered by TypeScript decorators live on a prototype and
-      // therefore are process-wide templates. Clone once per component so
-      // `Decorator.__boot()` and any subclass lifecycle state cannot leak into
-      // another request for same component class.
+      // therefore are process-wide templates. Collect and clone once per
+      // component so `Decorator.__boot()` and any subclass lifecycle state
+      // cannot leak into another request for same component class.
       if (!(this as any)[CLASS_DECORATOR_INSTANCES_KEY]) {
-        ;(this as any)[CLASS_DECORATOR_INSTANCES_KEY] = prototypeDecorators.map((decorator) =>
-          decorator.clone()
-        )
+        ;(this as any)[CLASS_DECORATOR_INSTANCES_KEY] = collectDecorators(
+          this.constructor.prototype,
+          DECORATORS_KEY
+        ).map((decorator) => decorator.clone())
       }
       const classDecoratorInstances: Decorator[] = (this as any)[CLASS_DECORATOR_INSTANCES_KEY]
 

@@ -3,29 +3,22 @@ import { type Decorator } from './decorator.js'
 /**
  * Decorators registered along the prototype chain, parent first. A subclass
  * replaces its ancestors' decorators of the same decorator class for the same
- * member; repeated decorators within one class are all kept.
+ * member (see Decorator.inheritedBy); repeats within one class are all kept.
  */
 export function collectDecorators(prototype: object | null, key: symbol): Decorator[] {
   if (!prototype) return []
 
-  const inherited = collectDecorators(Object.getPrototypeOf(prototype), key)
-  if (!Object.hasOwn(prototype, key)) return inherited
-
-  const own: Decorator[] = (prototype as any)[key]
+  const own: Decorator[] = Object.hasOwn(prototype, key) ? (prototype as any)[key] : []
 
   let depth = 0
   for (let p = prototype; p; p = Object.getPrototypeOf(p)) depth++
   for (const decorator of own) decorator.depth = depth
 
-  return [
-    ...inherited.filter(
-      (parent) =>
-        !own.some(
-          (child) => child.constructor === parent.constructor && child.member === parent.member
-        )
-    ),
-    ...own,
-  ]
+  const inherited = collectDecorators(Object.getPrototypeOf(prototype), key).flatMap(
+    (parent) => parent.inheritedBy(prototype, own) ?? []
+  )
+
+  return [...inherited, ...own]
 }
 
 /**

@@ -2,6 +2,10 @@ import { findListener } from '../support_events/find_listener.js'
 import { Decorator } from '../support_decorators/decorator.js'
 
 export default class Renderless extends Decorator {
+  get dropsOnOverride() {
+    return true
+  }
+
   constructor(public name?: string) {
     super()
   }

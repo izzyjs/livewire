@@ -473,7 +473,8 @@ export abstract class Form {
 
     // `this` is the raw form here, so a component's rules() is never picked up
     const { default: vine } = await import('@vinejs/vine')
-    let schema = (this as any).rules?.()
+    const rules = (this as any).rules
+    let schema = typeof rules === 'function' ? rules.call(this) : undefined
     if (!schema) {
       const schemaFields: Record<string, any> = {}
       for (const decorator of this.getDecorators() as any[]) {
@@ -497,8 +498,13 @@ export abstract class Form {
     try {
       const validated = await vine.validate({ schema, data, ...validationOptions(this.ctx) })
 
-      // Clear every error under this form's prefix
-      this.resetErrorBag(Object.keys(this.getErrorBag()))
+      // Only the schema's fields: sub-form, manual and out-of-rules errors stay
+      const fields = new Set([
+        ...Object.keys((schema as any).getProperties?.() ?? {}),
+        ...Object.keys((validated as any) ?? {}),
+      ])
+      const stale = Object.keys(this.getErrorBag()).filter((key) => fields.has(key.split('.')[0]))
+      this.resetErrorBag(stale)
 
       return (
         normalize ? this.normalizeData(validated as any) : validated

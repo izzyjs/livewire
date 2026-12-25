@@ -96,8 +96,8 @@ export function isolate() {
  * ```
  */
 export function js() {
-  return function (target: Component, propertyKey: string) {
-    addMember(target, propertyKey, new Js(propertyKey))
+  return function (target: Component, propertyKey: string, descriptor?: PropertyDescriptor) {
+    addMember(target, propertyKey, new Js(propertyKey, descriptor?.value))
   }
 }
 
@@ -265,14 +265,11 @@ export function bind() {
       })
     }
 
-    target['bindings'][propertyKey] = target['bindings'][propertyKey] || []
-
-    methodParams.forEach((param: any, index: number) => {
-      target['bindings'][propertyKey].push({
-        name: args[index],
-        type: param,
-      })
-    })
+    // A fresh array: the copy above is shallow and the parent's must not grow
+    target['bindings'][propertyKey] = methodParams.map((param: any, index: number) => ({
+      name: args[index],
+      type: param,
+    }))
   }
 }
 

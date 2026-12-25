@@ -22,6 +22,10 @@ import type ComponentContext from '../../component_context.js'
  *      HTTP 422 errors instead of flashing to session / component error bag.
  */
 export default class Json extends Decorator {
+  get dropsOnOverride() {
+    return true
+  }
+
   constructor(public name: string) {
     super()
   }
