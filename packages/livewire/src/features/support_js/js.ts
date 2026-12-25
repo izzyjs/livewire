@@ -37,8 +37,9 @@ export default class Js extends Decorator {
   }
 
   async dehydrate() {
-    // The decorated function, never whatever the instance holds under that name
-    const fn = this.source ?? (this.component as any)[this.name]
+    // Only the decorated function: whatever the instance holds under that name
+    // may be server code
+    const fn = this.source
     if (typeof fn !== 'function') return
 
     const source: string = fn.toString()

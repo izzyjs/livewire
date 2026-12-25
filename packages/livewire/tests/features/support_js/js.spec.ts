@@ -39,7 +39,7 @@ test.group('Js Decorator', () => {
     const context = new ComponentContext(component)
 
     await livewireContext.run({ dataStore, context, features: [], ctx }, async () => {
-      const decorator = new Js('resetForm')
+      const decorator = new Js('resetForm', JsTestComponent.prototype.resetForm)
       decorator.__boot(component)
 
       await decorator.dehydrate()
@@ -65,7 +65,7 @@ test.group('Js Decorator', () => {
     const context = new ComponentContext(component)
 
     await livewireContext.run({ dataStore, context, features: [], ctx }, async () => {
-      const decorator = new Js('logAndReset')
+      const decorator = new Js('logAndReset', JsTestComponent.prototype.logAndReset)
       decorator.__boot(component)
 
       await decorator.dehydrate()

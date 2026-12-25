@@ -150,6 +150,56 @@ test.group('Overridden members', () => {
     })
   })
 
+  test('@js refuses instance fields and getters', ({ assert }) => {
+    assert.throws(() => {
+      class Field extends Component {
+        @js()
+        declare wipe: () => void
+      }
+      return Field
+    }, /can only decorate a method/)
+
+    assert.throws(() => {
+      class Getter extends Component {
+        @js()
+        get wipe() {
+          return () => {}
+        }
+      }
+      return Getter
+    }, /can only decorate a method/)
+  })
+
+  test('Js without a decorated function ships nothing', async ({ assert }) => {
+    class Manual extends Component {
+      wipe() {
+        console.log('server-secret')
+      }
+    }
+    const component = make<any>(Manual)
+    component.addDecorator(new (Js as any)('wipe'))
+
+    await inStore(async () => {
+      for (const d of boot(component)) await d.dehydrate?.({})
+      assert.notInclude(JSON.stringify(store(component).get('scripts') ?? {}), 'server-secret')
+    })
+  })
+
+  test('an event without a listener is not looked up on Object.prototype', async ({ assert }) => {
+    class Quiet extends Component {
+      @renderless()
+      toString() {
+        return ''
+      }
+    }
+    const component = make<any>(Quiet)
+
+    await inStore(async () => {
+      for (const d of boot(component)) await d.call?.('__dispatch', ['toString', {}])
+      assert.isFalse(store(component).has('skipRender'))
+    })
+  })
+
   test('@bind on a subclass does not mutate the parent', ({ assert }) => {
     class Parent extends Component {
       @bind()

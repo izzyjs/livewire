@@ -14,7 +14,10 @@ export default class Renderless extends Decorator {
     // Events arrive as '__dispatch'; resolve the listening method like SupportEvents does
     if (method === '__dispatch') {
       const event = params?.[0]
-      method = findListener(this.component, event)?.event ?? this.component.getListeners()[event]
+      const listeners = this.component.getListeners()
+      method =
+        findListener(this.component, event)?.event ??
+        (Object.hasOwn(listeners, event) ? listeners[event] : undefined)
     }
 
     if (this.name && method !== this.name) return

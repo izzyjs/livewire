@@ -97,7 +97,13 @@ export function isolate() {
  */
 export function js() {
   return function (target: Component, propertyKey: string, descriptor?: PropertyDescriptor) {
-    addMember(target, propertyKey, new Js(propertyKey, descriptor?.value))
+    // Fields and getters have no function here to ship
+    if (typeof descriptor?.value !== 'function') {
+      throw new Error(
+        `@js() can only decorate a method: "${propertyKey}" on ${target.constructor.name} is not one.`
+      )
+    }
+    addMember(target, propertyKey, new Js(propertyKey, descriptor.value))
   }
 }
 

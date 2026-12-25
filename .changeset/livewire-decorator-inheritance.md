@@ -10,4 +10,5 @@ Fixes decorators being lost on subclasses of components and Form Objects. **Thes
 - `@renderless()` now skips rendering only for the decorated method (previously for every action of the component).
 - `@form()` on a subclass no longer adds the property to the parent class's forms.
 - A successful `Form.validate()` clears the errors of the schema's fields, including nested ones; other errors stay.
+- `@js()` throws on anything but a method (fields and getters were accepted before).
 - A method redefined without its `@js`, `@json`, `@async`, `@renderless` or `@transition` does not inherit it.
