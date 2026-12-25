@@ -7,3 +7,10 @@ export function validationOptions(ctx: any) {
   const messagesProvider = ctx?.i18n?.createMessagesProvider?.()
   return messagesProvider ? { messagesProvider } : {}
 }
+
+/**
+ * Errors `validate()` and Form Objects already put in the error bag, under
+ * names only they know (a form's prefix). The rest is recorded when an action
+ * throws it.
+ */
+export const recordedValidationErrors = new WeakSet<object>()

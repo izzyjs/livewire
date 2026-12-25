@@ -6,3 +6,5 @@
 - Call `exception(error, stopPropagation)` on components, decorators and component hooks when an action throws, as Livewire does. The unused `SupportValidation.exception` was removed.
 - `validate()`, `validateUsing()`, Form Objects and real-time validation use the i18n messages of the request.
 - Writing a nested key into a `null` property creates an object instead of failing.
+- An exception may declare `handleLivewire(component, stopPropagation)` to show itself in the component, as `handle` does for HTTP responses.
+- A VineJS validation error thrown by an action reaches the error bag of the same render.

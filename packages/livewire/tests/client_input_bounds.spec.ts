@@ -1,18 +1,41 @@
 import { test } from '@japa/runner'
 import { Edge } from 'edge.js'
 import { HttpContextFactory } from '@adonisjs/core/factories/http'
-import vine, { SimpleMessagesProvider } from '@vinejs/vine'
+import vine, { errors as vineErrors, SimpleMessagesProvider } from '@vinejs/vine'
 import { Component } from '../src/component.js'
 import Livewire from '../src/livewire.js'
 import { LivewireFactory } from '../factories/livewire_factory.js'
 import { edgePluginLivewire } from '../src/plugins/edge/plugin.js'
 import { SupportDecorators } from '../src/features/support_decorators/support_decorators.js'
+import { SupportFormObjects } from '../src/features/support_form_objects/support_form_objects.js'
+import { FormObjectSynth } from '../src/synthesizers/form_object.js'
+import { form, validate } from '../src/decorators/index.js'
+import { Form } from '../src/form.js'
 import { SupportValidation } from '../src/features/support_validation/support_validation.js'
 import { setupApp } from './helpers.js'
 
 class Refused extends Error {}
 
+class SelfHandled extends Error {
+  constructor(private stops: boolean) {
+    super('self handled')
+  }
+
+  handleLivewire(component: any, stopPropagation: () => void) {
+    if (!this.stops) return
+    component.addError('name', 'Já cadastrado')
+    stopPropagation()
+  }
+}
+
+class NameForm extends Form {
+  @validate(() => vine.string().minLength(10))
+  declare title: string
+}
+
 class Target extends Component {
+  @form() declare nameForm: NameForm
+
   name = 'Ada'
   flag = false
   items = ['a', 'b', 'c']
@@ -33,6 +56,28 @@ class Target extends Component {
     this.after++
   }
 
+  handled(stops: boolean) {
+    throw new SelfHandled(stops)
+  }
+
+  both() {
+    throw Object.assign(new Refused('component first'), {
+      handleLivewire: () => {
+        throw new Error('the component had already stopped it')
+      },
+    })
+  }
+
+  invalid() {
+    throw new vineErrors.E_VALIDATION_ERROR([
+      { field: 'name', message: 'Já existe', rule: 'unique' },
+    ])
+  }
+
+  async saveForm() {
+    await this.nameForm.validate()
+  }
+
   async save() {
     await this.validateUsing(vine.object({ name: vine.string().minLength(10) }))
   }
@@ -44,7 +89,9 @@ class Target extends Component {
   }
 
   async render() {
-    return this.view.renderRaw('<div>{{ caught }}</div>')
+    return this.view.renderRaw(
+      '<div>{{ caught }} {{ errors.default.name ? errors.default.name[0] : "" }}</div>'
+    )
   }
 }
 
@@ -57,7 +104,12 @@ async function boot(cleanup: (fn: () => void) => void, i18n?: unknown) {
   })
 
   const livewire = new LivewireFactory(app).create()
-  Livewire.FEATURES = [SupportDecorators, SupportValidation]
+  const synths = [...Livewire.PROPERTY_SYNTHESIZERS]
+  cleanup(() => {
+    Livewire.PROPERTY_SYNTHESIZERS = synths
+  })
+  Livewire.FEATURES = [SupportDecorators, SupportFormObjects, SupportValidation]
+  Livewire.PROPERTY_SYNTHESIZERS = [FormObjectSynth]
 
   const edge = Edge.create().use(edgePluginLivewire(app, livewire, '1.0.0'))
   const ctx = new HttpContextFactory().create()
@@ -122,6 +174,52 @@ test.group('exception hook', () => {
     const update = await boot(cleanup)
 
     await assert.rejects(() => update({}, [{ method: 'crash' }]), 'boom')
+  })
+})
+
+test.group('exceptions that handle themselves', () => {
+  test('handleLivewire shows the error and the request goes on', async ({ assert, cleanup }) => {
+    const update = await boot(cleanup)
+
+    const next = await update({}, [{ method: 'handled', params: [true] }, { method: 'bump' }])
+    assert.deepEqual(next.memo.errors, { name: ['Já cadastrado'] })
+    assert.equal(next.data.after, 1)
+  })
+
+  test('not stopped, it is thrown', async ({ assert, cleanup }) => {
+    const update = await boot(cleanup)
+
+    await assert.rejects(() => update({}, [{ method: 'handled', params: [false] }]), 'self handled')
+  })
+
+  test('exception() of the component comes first', async ({ assert, cleanup }) => {
+    const update = await boot(cleanup)
+
+    const next = await update({}, [{ method: 'both' }])
+    assert.equal(next.data.caught, 'component first')
+  })
+})
+
+test.group('validation errors thrown by an action', () => {
+  test('a VineJS error thrown outside validate() reaches the error bag', async ({
+    assert,
+    cleanup,
+  }) => {
+    const update = await boot(cleanup)
+
+    const next = await update({}, [{ method: 'invalid' }])
+    assert.deepEqual(next.memo.errors, { name: ['Já existe'] })
+  })
+
+  test('keeps what validate() of a form recorded, under its prefix', async ({
+    assert,
+    cleanup,
+  }) => {
+    const update = await boot(cleanup)
+
+    const next = await update({}, [{ method: 'saveForm' }])
+    assert.containsSubset(Object.keys(next.memo.errors ?? {}), ['nameForm.title'])
+    assert.notProperty(next.memo.errors, 'title')
   })
 })
 

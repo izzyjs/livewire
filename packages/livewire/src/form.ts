@@ -1,4 +1,4 @@
-import { validationOptions } from './utils/validation_options.js'
+import { recordedValidationErrors, validationOptions } from './utils/validation_options.js'
 import 'reflect-metadata'
 import { FORM_METHODS, registerFormClass } from './features/support_form_objects/constants.js'
 import type { BaseComponent } from './base_component.js'
@@ -562,6 +562,7 @@ export abstract class Form {
       if (typeof component.setErrorBag === 'function' && Object.keys(currentErrors).length > 0) {
         component.setErrorBag(currentErrors)
       }
+      recordedValidationErrors.add(error)
 
       throw error
     }

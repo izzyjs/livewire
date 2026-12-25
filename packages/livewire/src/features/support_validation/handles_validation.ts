@@ -1,4 +1,4 @@
-import { validationOptions } from '../../utils/validation_options.js'
+import { recordedValidationErrors, validationOptions } from '../../utils/validation_options.js'
 import type { Constructor } from '../../types.js'
 import type { BaseComponent } from '../../base_component.js'
 import { store } from '../../store.js'
@@ -508,6 +508,7 @@ export function HandlesValidation<T extends Constructor<BaseComponent>>(Base: T)
         // Convert Vine.js errors to error bag format
         const errorMessages = this.#extractVineErrors(error)
         this.setErrorBag(errorMessages)
+        recordedValidationErrors.add(error)
         throw error
       }
     }

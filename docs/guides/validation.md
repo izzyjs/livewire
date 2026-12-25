@@ -173,6 +173,40 @@ const validated = await this.validateUsing(schema, { email: 'user@example.com' }
 
 Messages follow the language of the request when `@adonisjs/i18n` is installed: Livewire hands VineJS the same messages provider `request.validateUsing` uses. This applies to `validate()`, `validateUsing()`, Form Objects and real-time validation.
 
+## Validation Errors From Services
+
+A VineJS validation error does not need to come from `validate()`. Thrown anywhere in an action, by a service for instance, its messages reach the error bag under the field names of the schema, as a `ValidationException` does in Livewire:
+
+```ts
+export default class CreateCompany extends Component {
+  document = ''
+
+  async save() {
+    // the service validates with its own VineJS schema
+    await companies.create({ document: this.document })
+  }
+}
+```
+
+```edge
+<input wire:model="document" />
+@if(errors.default.document)
+  <span>{{ errors.default.document[0] }}</span>
+@end
+```
+
+A business rule can throw the same error:
+
+```ts
+import { errors } from '@vinejs/vine'
+
+throw new errors.E_VALIDATION_ERROR([
+  { field: 'document', message: 'Already registered', rule: 'unique' },
+])
+```
+
+For other exception classes, see [Handling Exceptions](actions#handling-exceptions).
+
 ## Displaying Validation Errors in Templates
 
 Validation errors are automatically shared with Edge templates via the `errors` object. You can also use the `hasError()` and `getFirstError()` component methods directly:

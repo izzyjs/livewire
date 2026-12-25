@@ -269,9 +269,23 @@ Calling `this.skipRender()` optimizes performance by returning a lightweight upd
 
 ## Handling Exceptions
 
-Like Livewire's `exception($e, $stopPropagation)`, a component may handle what its actions throw. Call `stopPropagation()` and the request goes on: the remaining actions run and the component renders.
+An exception thrown by an action fails the request and goes to your AdonisJS exception handler, unless something on the way calls `stopPropagation()`. Then the request goes on: the remaining actions run and the component renders.
+
+It is offered in this order:
+
+1. `exception()` on the component.
+2. `handleLivewire()` on the exception itself.
+3. `exception()` on the component's decorators and on component hooks.
+4. `app/exceptions/handler.ts`, as any other request.
+
+### In the component
+
+Like Livewire's `exception($e, $stopPropagation)`, for what only one screen knows how to treat:
 
 ```ts
+import { Component } from 'adonisjs-livewire'
+import { DuplicatedDocument } from '#exceptions/duplicated_document'
+
 export default class CreateCompany extends Component {
   async exception(error: unknown, stopPropagation: () => void) {
     if (!(error instanceof DuplicatedDocument)) return
@@ -282,7 +296,55 @@ export default class CreateCompany extends Component {
 }
 ```
 
-What is not stopped is thrown as before. Decorators and component hooks get the same call after the component.
+### In the exception
+
+As AdonisJS lets an exception declare `handle(error, ctx)`, an exception can declare how it shows in a component, once for every screen:
+
+```ts
+import { Exception } from '@adonisjs/core/exceptions'
+import type { Component } from 'adonisjs-livewire'
+
+export class BusinessError extends Exception {
+  static status = 422
+
+  constructor(readonly fields: Record<string, string>) {
+    super('Invalid input')
+  }
+
+  handleLivewire(component: Component, stopPropagation: () => void) {
+    for (const [field, message] of Object.entries(this.fields)) {
+      component.addError(field, message)
+    }
+    stopPropagation()
+  }
+}
+```
+
+The components stay free of `try`/`catch`:
+
+```ts
+export default class CreateCompany extends Component {
+  document = ''
+
+  async save() {
+    await companies.create({ document: this.document }) // may throw BusinessError
+    this.redirect('/companies')
+  }
+}
+```
+
+The method is `handleLivewire`, not `handle`: `handle` writes an HTTP response, while here the component has to render again. Leave out `stopPropagation()` for what should still reach the exception handler, such as a 403 or a 404:
+
+```ts
+handleLivewire(component: Component, stopPropagation: () => void) {
+  if (this.status !== 422) return
+
+  component.addError('document', this.message)
+  stopPropagation()
+}
+```
+
+Actions after the failing one still run. Code that follows the throw inside the failing action does not.
 
 ## Security Concerns & Call Limits
 
