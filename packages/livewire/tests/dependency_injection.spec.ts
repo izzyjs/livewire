@@ -8,7 +8,7 @@ import { LivewireFactory } from '../factories/livewire_factory.js'
 import { edgePluginLivewire } from '../src/plugins/edge/plugin.js'
 import { SupportDecorators } from '../src/features/support_decorators/support_decorators.js'
 import { SupportEvents } from '../src/features/support_events/support_events.js'
-import { computed, on } from '../src/decorators/index.js'
+import { bind, computed, on } from '../src/decorators/index.js'
 import { setupApp } from './helpers.js'
 
 class Clock {
@@ -24,6 +24,30 @@ class Greeter {
 
   greet(name: string) {
     return `${name} at ${this.clock.now()}`
+  }
+}
+
+class Post {
+  static async findOrFail(id: string) {
+    const post = new Post()
+    post.title = `post ${id}`
+    return post
+  }
+
+  title = ''
+}
+
+class Bound extends Component {
+  said = ''
+
+  @bind()
+  @inject()
+  async mount(_params: { post: string }, post: Post, greeter: Greeter) {
+    this.said = greeter.greet(post.title)
+  }
+
+  async render() {
+    return this.view.renderRaw('<div>{{ said }}</div>')
   }
 }
 
@@ -93,6 +117,7 @@ async function boot(cleanup: (fn: () => void) => void) {
     configurable: true,
   })
   livewire.component('target', Target)
+  livewire.component('bound', Bound)
 
   const mount = async () => (await livewire.mount(ctx, 'target', { name: 'mount' }))!
   const call = async (method: string, params: unknown[] = []) => {
@@ -102,7 +127,9 @@ async function boot(cleanup: (fn: () => void) => void) {
     return next
   }
 
-  return { mount, call }
+  const bound = async () => (await livewire.mount(ctx, 'bound', { post: '7' }))!
+
+  return { mount, call, bound }
 }
 
 test.group('dependency injection', () => {
@@ -110,6 +137,12 @@ test.group('dependency injection', () => {
     const { mount } = await boot(cleanup)
 
     assert.include(await mount(), 'mount at noon')
+  })
+
+  test('a mount may bind a model and receive services', async ({ assert, cleanup }) => {
+    const { bound } = await boot(cleanup)
+
+    assert.include(await bound(), 'post 7 at noon')
   })
 
   test('a computed property receives its services', async ({ assert, cleanup }) => {

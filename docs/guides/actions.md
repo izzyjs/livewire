@@ -94,7 +94,7 @@ Services come from the request's container, so they may depend on `HttpContext`.
 **What the page sends never takes the place of a service.** Parameters typed with a class are filled by the container; the values of `wire:click` go, in order, to the other ones. In `remove(id, companies)`, a second value sent by the browser is ignored.
 
 - Import the class as a value: with `import type` there is nothing left at runtime to resolve, and the parameter counts as a value of the page.
-- `string`, `number`, `boolean`, plain objects and arrays are values of the page. So are Lucid models, which [route model binding](properties) resolves.
+- `string`, `number`, `boolean`, plain objects and arrays are values of the page. So are Lucid models, which [route model binding](pages#using-route-model-binding) resolves; `@bind()` and `@inject()` may sit on the same `mount`.
 - Treat those values as untrusted, as without injection.
 - A method without `@inject()` is called with the values of the page only, as before.
 - There is no constructor injection: the constructor belongs to Livewire.
