@@ -75,11 +75,10 @@ export function form() {
     const existingForms: FormMetadata[] =
       Reflect.getMetadata(FORM_METADATA_KEY, target.constructor) || []
 
-    // Add this form's metadata
-    existingForms.push(metadata)
+    // Copy: getMetadata may return the parent's array, which must not be mutated
+    const forms = [...existingForms.filter((f) => f.propertyName !== propertyKey), metadata]
 
-    // Store updated metadata
-    Reflect.defineMetadata(FORM_METADATA_KEY, existingForms, target.constructor)
+    Reflect.defineMetadata(FORM_METADATA_KEY, forms, target.constructor)
 
     // Define property that auto-instantiates the form
     // Use a WeakMap to store form instances per component instance

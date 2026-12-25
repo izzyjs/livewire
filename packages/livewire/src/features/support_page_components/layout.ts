@@ -5,6 +5,10 @@ const LAYOUT_TEMPLATE =
   '@component(__livewireLayoutName, __livewireLayoutProps)\n{{{ __livewirePageHtml }}}\n@end'
 
 export default class Layout extends Decorator {
+  get classLevel() {
+    return true
+  }
+
   constructor(
     public name: string = 'components/layouts/main',
     public props: Record<string, any> = {}

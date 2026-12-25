@@ -14,9 +14,7 @@ import type ComponentContext from '../../component_context.js'
  * the other two behaviors real Livewire documents for it:
  *
  *   1. Skip re-render - reuses the same store('skipRender') mechanism as
- *      `@renderless()`, but scoped to just this method (unlike
- *      Renderless.call(), which ignores the method name it's given and
- *      applies to every action on the component).
+ *      `@renderless()`, scoped to just this method.
  *   2. Run outside the request queue - same memo.async mechanism as
  *      `@async()` (see support_async/async.ts).
  *   3. Isolate validation errors - when a @json action throws a validation
@@ -24,6 +22,10 @@ import type ComponentContext from '../../component_context.js'
  *      HTTP 422 errors instead of flashing to session / component error bag.
  */
 export default class Json extends Decorator {
+  get dropsOnOverride() {
+    return true
+  }
+
   constructor(public name: string) {
     super()
   }

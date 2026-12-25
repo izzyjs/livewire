@@ -7,6 +7,7 @@ import ComponentHook from '../../component_hook.js'
 import { store } from '../../store.js'
 import Lazy from './lazy.js'
 import Defer from './defer.js'
+import { mostDerived } from '../support_decorators/collect_decorators.js'
 import { base64 } from '../../utils/encoding.js'
 
 // Session data, not the session id: it survives `session.regenerate()` (login)
@@ -55,13 +56,13 @@ export class SupportLazyLoading extends ComponentHook {
     if (args['defer.bundle']) isolate = false
 
     // Check for decorators
-    const lazyDecorator = this.component
-      .getDecorators()
-      .find((decorator) => decorator instanceof Lazy) as Lazy | undefined
+    // Only the most derived @lazy/@defer counts
+    const decorator = mostDerived(
+      this.component.getDecorators().filter((item) => item instanceof Lazy || item instanceof Defer)
+    )
 
-    const deferDecorator = this.component
-      .getDecorators()
-      .find((decorator) => decorator instanceof Defer) as Defer | undefined
+    const lazyDecorator = decorator instanceof Lazy ? decorator : undefined
+    const deferDecorator = decorator instanceof Defer ? decorator : undefined
 
     // Apply decorators only if the corresponding param is not explicitly false
     const lazyDisabled = args.hasOwnProperty('lazy') && args['lazy'] === false
@@ -80,14 +81,9 @@ export class SupportLazyLoading extends ComponentHook {
     if (!shouldBeLazy) return
 
     // Apply decorator settings for isolate/bundle
-    if (lazyDecorator) {
-      if (lazyDecorator.bundle !== undefined) isolate = !lazyDecorator.bundle
-      if (lazyDecorator.isolate !== undefined) isolate = lazyDecorator.isolate
-    }
-
-    if (deferDecorator) {
-      if (deferDecorator.bundle !== undefined) isolate = !deferDecorator.bundle
-      if (deferDecorator.isolate !== undefined) isolate = deferDecorator.isolate
+    if (decorator) {
+      if (decorator.bundle !== undefined) isolate = !decorator.bundle
+      if (decorator.isolate !== undefined) isolate = decorator.isolate
     }
 
     this.component.skipMount()

@@ -207,6 +207,25 @@ throw new errors.E_VALIDATION_ERROR([
 
 For other exception classes, see [Handling Exceptions](actions#handling-exceptions).
 
+## Inheritance
+
+Components and Form Objects inherit decorators (`@validate`, `@locked`, `@on`, `@layout`, ...) from their parent classes. A subclass replaces a parent's decorator by declaring the same decorator for the same property or method (for class decorators, the same decorator on the class); everything else is kept. Where two entries compete for one thing (the same `@on` event, `@computed` name, `@modelable` or `@lazy`/`@defer`), the most derived class wins, even on a different member.
+
+`@js`, `@json`, `@async`, `@renderless` and `@transition` describe how a method body behaves on the client: a subclass that redefines the method without the decorator does not inherit it. `@on`, `@computed`, `@validate` and `@locked` are kept.
+
+```ts
+class BasePost extends Component {
+  @validate(() => vine.string().minLength(3))
+  declare title: HasValidate<string>
+}
+
+class DraftPost extends BasePost {
+  // replaces the parent's rule for `title`
+  @validate(() => vine.string())
+  declare title: HasValidate<string>
+}
+```
+
 ## Displaying Validation Errors in Templates
 
 Validation errors are automatically shared with Edge templates via the `errors` object. You can also use the `hasError()` and `getFirstError()` component methods directly:

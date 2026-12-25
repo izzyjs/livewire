@@ -1,6 +1,7 @@
 import { type BaseComponent } from '../../base_component.js'
 import { type Constructor } from '../../types.js'
 import Computed from './computed.js'
+import { mostDerived } from '../support_decorators/collect_decorators.js'
 
 export function HandlesComputed<T extends Constructor<BaseComponent>>(Base: T) {
   return class extends Base {
@@ -22,11 +23,13 @@ export function HandlesComputed<T extends Constructor<BaseComponent>>(Base: T) {
       }
 
       for (const name of flattened) {
-        const computedDec = decorators.find(
-          (d: any) =>
-            (d instanceof Computed || d.constructor?.name === 'Computed') &&
-            (d.name === name || d.method === name)
-        ) as Computed | undefined
+        const computedDec = mostDerived<Computed>(
+          decorators.filter(
+            (d: any) =>
+              (d instanceof Computed || d.constructor?.name === 'Computed') &&
+              (d.name === name || d.method === name)
+          )
+        )
 
         if (!computedDec) {
           const compName = (this as any).__name ?? this.constructor.name

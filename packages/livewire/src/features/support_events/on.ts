@@ -36,6 +36,7 @@ export default class On extends Decorator {
     store(this.component).push('listeners', {
       name: resolvedName,
       event: this.event,
+      ...(this.depth && { depth: this.depth }),
     })
   }
 }

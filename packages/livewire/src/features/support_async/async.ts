@@ -20,6 +20,10 @@ import type ComponentContext from '../../component_context.js'
  * properties are UI-visible.
  */
 export default class Async extends Decorator {
+  get dropsOnOverride() {
+    return true
+  }
+
   constructor(public name: string) {
     super()
   }

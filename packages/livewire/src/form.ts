@@ -2,6 +2,7 @@ import { recordedValidationErrors, validationOptions } from './utils/validation_
 import 'reflect-metadata'
 import { FORM_METHODS, registerFormClass } from './features/support_form_objects/constants.js'
 import type { BaseComponent } from './base_component.js'
+import { collectDecorators } from './features/support_decorators/collect_decorators.js'
 import { type Decorator } from './features/support_decorators/decorator.js'
 import Locked from './features/support_locked_properties/locked.js'
 import { type InferValidationReturnType } from './features/support_validation/types.js'
@@ -102,10 +103,7 @@ export abstract class Form {
    * Used by @validate decorator
    */
   getDecorators(): Decorator[] {
-    const decorators: Decorator[] = Object.hasOwn(this.constructor.prototype, DECORATORS_KEY)
-      ? (this.constructor.prototype as any)[DECORATORS_KEY]
-      : []
-    return [...decorators]
+    return collectDecorators(this.constructor.prototype, DECORATORS_KEY)
   }
 
   /**
@@ -455,7 +453,8 @@ export abstract class Form {
   }
 
   /**
-   * Validate form - delegates to component's validation
+   * Validate form against rules() if defined, else the @validate schema;
+   * throws when the form has neither.
    * Errors are stored in component's error bag with "formName.field" keys
    *
    * Pass `normalize: true` to run the validated result through
@@ -472,39 +471,40 @@ export abstract class Form {
       throw new Error('Form must be attached to a component before validation')
     }
 
-    // Get form's validator decorators
-    const formDecorators = this.getDecorators()
-    const validatorDecorators = formDecorators.filter(
-      (d: any) => d.constructor.name === 'Validate' || d.constructor.name === 'Validator'
-    )
-
-    if (validatorDecorators.length === 0) {
-      const all = this.all()
-      return normalize ? this.normalizeData(all) : all
-    }
-
+    // `this` is the raw form here, so a component's rules() is never picked up
     const { default: vine } = await import('@vinejs/vine')
-    const schemaFields: Record<string, any> = {}
-
-    for (const decorator of validatorDecorators) {
-      const validator = decorator as any
-      if (validator.schemaFactory) {
-        schemaFields[validator.propertyName] = validator.schemaFactory()
+    const rules = (this as any).rules
+    let schema = typeof rules === 'function' ? rules.call(this) : undefined
+    if (!schema) {
+      const schemaFields: Record<string, any> = {}
+      for (const decorator of this.getDecorators() as any[]) {
+        const name = decorator.constructor.name
+        if ((name === 'Validate' || name === 'Validator') && decorator.schemaFactory) {
+          schemaFields[decorator.propertyName] = decorator.schemaFactory()
+        }
       }
+
+      if (Object.keys(schemaFields).length === 0) {
+        throw new Error(
+          'No validation schema found. Either implement a rules() method or use @validate decorators on properties.'
+        )
+      }
+
+      schema = vine.object(schemaFields)
     }
 
-    const schema = vine.object(schemaFields)
     const data = this.all()
 
     try {
       const validated = await vine.validate({ schema, data, ...validationOptions(this.ctx) })
 
-      // Clear errors for form fields via component
-      if (typeof component.resetErrorBag === 'function') {
-        for (const key of Object.keys(schemaFields)) {
-          component.resetErrorBag(`${prefix}.${key}`)
-        }
-      }
+      // Only the schema's fields: sub-form, manual and out-of-rules errors stay
+      const fields = new Set([
+        ...Object.keys((schema as any).getProperties?.() ?? {}),
+        ...Object.keys((validated as any) ?? {}),
+      ])
+      const stale = Object.keys(this.getErrorBag()).filter((key) => fields.has(key.split('.')[0]))
+      this.resetErrorBag(stale)
 
       return (
         normalize ? this.normalizeData(validated as any) : validated

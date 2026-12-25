@@ -1,6 +1,10 @@
 import { Decorator } from '../support_decorators/decorator.js'
 
 export default class Title extends Decorator {
+  get classLevel() {
+    return true
+  }
+
   constructor(public title: string) {
     super()
   }

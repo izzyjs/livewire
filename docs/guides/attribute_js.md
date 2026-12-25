@@ -35,6 +35,8 @@ export default class ContactForm extends Component {
 
 ## What the method body can and can't do
 
+`@js()` only works on methods: on an arrow-function field or a getter it throws when the class is defined.
+
 Since it only ever runs in the browser, a `@js()` method body:
 
 - **can** read and write component state through `$wire` (`$wire.someProp = value`), same as any Alpine expression bound to this component

@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 import { type Component } from '../component.js'
+import { type Decorator } from '../features/support_decorators/decorator.js'
 import Computed, { type ComputedOptions } from '../features/support_computed/computed.js'
 export type { ComputedOptions }
 import On from '../features/support_events/on.js'
@@ -26,6 +27,11 @@ import Async from '../features/support_async/async.js'
 // Re-export form decorator from support_form_objects
 export { form } from '../features/support_form_objects/form_decorator.js'
 export { entity } from '../features/support_entities/entity.js'
+
+function addMember(target: Component, member: string, decorator: Decorator) {
+  decorator.member = member
+  target.addDecorator(decorator)
+}
 
 export function title(value: string) {
   return function (constructor: typeof Component) {
@@ -90,8 +96,14 @@ export function isolate() {
  * ```
  */
 export function js() {
-  return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Js(propertyKey))
+  return function (target: Component, propertyKey: string, descriptor?: PropertyDescriptor) {
+    // Fields and getters have no function here to ship
+    if (typeof descriptor?.value !== 'function') {
+      throw new Error(
+        `@js() can only decorate a method: "${propertyKey}" on ${target.constructor.name} is not one.`
+      )
+    }
+    addMember(target, propertyKey, new Js(propertyKey, descriptor.value))
   }
 }
 
@@ -117,7 +129,7 @@ export function js() {
  */
 export function json() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Json(propertyKey))
+    addMember(target, propertyKey, new Json(propertyKey))
   }
 }
 
@@ -144,7 +156,7 @@ export function json() {
  */
 export function session(key?: string) {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Session(propertyKey, key ?? null))
+    addMember(target, propertyKey, new Session(propertyKey, key ?? null))
   }
 }
 
@@ -173,7 +185,7 @@ export function session(key?: string) {
  */
 export function transition(options?: { type?: string; skip?: boolean }) {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Transition(propertyKey, options?.type, options?.skip))
+    addMember(target, propertyKey, new Transition(propertyKey, options?.type, options?.skip))
   }
 }
 
@@ -194,31 +206,31 @@ export function computed(nameOrOptions?: string | ComputedOptions, options?: Com
       }
     }
 
-    target.addDecorator(new Computed(name, propertyKey, opts))
+    addMember(target, propertyKey, new Computed(name, propertyKey, opts))
   }
 }
 
 export function on(name?: string) {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new On(name || propertyKey, propertyKey))
+    addMember(target, propertyKey, new On(name || propertyKey, propertyKey))
   }
 }
 
 export function modelable() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Modelable('wire:model', propertyKey))
+    addMember(target, propertyKey, new Modelable('wire:model', propertyKey))
   }
 }
 
 export function locked() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Locked(propertyKey))
+    addMember(target, propertyKey, new Locked(propertyKey))
   }
 }
 
 export function reactive() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Reactive(propertyKey))
+    addMember(target, propertyKey, new Reactive(propertyKey))
   }
 }
 
@@ -227,7 +239,9 @@ export function url(
   options?: { history?: boolean; keep?: boolean; except?: string[]; nullable?: boolean }
 ) {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(
+    addMember(
+      target,
+      propertyKey,
       new Url(propertyKey, as, options?.history, options?.keep, options?.except, options?.nullable)
     )
   }
@@ -257,20 +271,17 @@ export function bind() {
       })
     }
 
-    target['bindings'][propertyKey] = target['bindings'][propertyKey] || []
-
-    methodParams.forEach((param: any, index: number) => {
-      target['bindings'][propertyKey].push({
-        name: args[index],
-        type: param,
-      })
-    })
+    // A fresh array: the copy above is shallow and the parent's must not grow
+    target['bindings'][propertyKey] = methodParams.map((param: any, index: number) => ({
+      name: args[index],
+      type: param,
+    }))
   }
 }
 
 export function renderless() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Renderless())
+    addMember(target, propertyKey, new Renderless(propertyKey))
   }
 }
 
@@ -292,7 +303,7 @@ export function renderless() {
  */
 export function async() {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Async(propertyKey))
+    addMember(target, propertyKey, new Async(propertyKey))
   }
 }
 
@@ -326,6 +337,10 @@ export function validate<TSchema extends ConstructableSchema<any, any, any>>(
   propertyKey: TKey
 ) => void {
   return function (target: Component, propertyKey: string) {
-    target.addDecorator(new Validate(propertyKey, schemaFactory, options?.onUpdate ?? true))
+    addMember(
+      target,
+      propertyKey,
+      new Validate(propertyKey, schemaFactory, options?.onUpdate ?? true)
+    )
   } as any
 }

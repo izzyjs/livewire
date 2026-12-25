@@ -25,12 +25,21 @@ import { Decorator } from '../support_decorators/decorator.js'
  * server-side) - see docs/attribute-js.md.
  */
 export default class Js extends Decorator {
-  constructor(public name: string) {
+  get dropsOnOverride() {
+    return true
+  }
+
+  constructor(
+    public name: string,
+    private source?: Function
+  ) {
     super()
   }
 
   async dehydrate() {
-    const fn = (this.component as any)[this.name]
+    // Only the decorated function: whatever the instance holds under that name
+    // may be server code
+    const fn = this.source
     if (typeof fn !== 'function') return
 
     const source: string = fn.toString()

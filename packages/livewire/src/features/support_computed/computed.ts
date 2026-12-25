@@ -25,6 +25,14 @@ export default class Computed extends Decorator {
     this.options = options
   }
 
+  inheritedBy(subclass: object, own: Decorator[]): Decorator | undefined {
+    const inherited = super.inheritedBy(subclass, own)
+    const renamed = own.some((child) => child instanceof Computed && child.name === this.name)
+
+    // The name moved to another method: keep only the direct-call protection
+    return inherited && renamed ? new ComputedGuard(this.method) : inherited
+  }
+
   getCacheKey(): string {
     if (this.options.key) return this.options.key
     const compName = (this.component as any)?.__name ?? this.component.constructor.name
@@ -164,6 +172,22 @@ export default class Computed extends Decorator {
       throw new CannotCallComputedDirectlyException(
         (this.component as any).__name ?? this.component.constructor.name,
         this.method
+      )
+    }
+  }
+}
+
+/** A computed method whose name a subclass gave to another method. */
+class ComputedGuard extends Decorator {
+  constructor(public member: string) {
+    super()
+  }
+
+  async call(method: string) {
+    if (method === this.member) {
+      throw new CannotCallComputedDirectlyException(
+        (this.component as any).__name ?? this.component.constructor.name,
+        method
       )
     }
   }

@@ -18,6 +18,10 @@ import type ComponentContext from '../../component_context.js'
  * lifetime, so the flag has to be present in every outgoing snapshot.
  */
 export default class Isolate extends Decorator {
+  get classLevel() {
+    return true
+  }
+
   async dehydrate(context: ComponentContext) {
     context.addMemo('isolate', true)
   }
