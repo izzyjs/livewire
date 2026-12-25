@@ -136,6 +136,7 @@ test.group('defineConfig', () => {
       maxCalls: 10,
       maxSize: 1024 * 1024,
       maxComponents: 10,
+      maxArrayLength: 10_000,
     })
   })
 

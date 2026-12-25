@@ -1,0 +1,8 @@
+---
+'adonisjs-livewire': minor
+---
+
+- Refuse client writes that no page would send: a path into a primitive or a function (`profile.toString.x` reached a function shared by every object), and an array index or `length` far past the end, capped by the new `limits.maxArrayLength`.
+- Call `exception(error, stopPropagation)` on components, decorators and component hooks when an action throws, as Livewire does. The unused `SupportValidation.exception` was removed.
+- `validate()`, `validateUsing()`, Form Objects and real-time validation use the i18n messages of the request.
+- Writing a nested key into a `null` property creates an object instead of failing.

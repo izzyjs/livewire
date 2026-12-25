@@ -55,6 +55,8 @@ const LIFECYCLE_METHOD =
   /^(mount|boot|booted|exception|render|rendering|rendered|placeholder)$|^(hydrate|dehydrate|updating|updated)/
 
 export class UnsafeClientInputException extends Error {
+  readonly status = 422
+
   constructor(message: string) {
     super(message)
     this.name = 'UnsafeClientInputException'
@@ -74,6 +76,35 @@ export function assertSafePath(path: string, segments: string[]): void {
       throw new UnsafeClientInputException(`Livewire: refusing to update [${path}]`)
     }
   }
+}
+
+/**
+ * One step of a nested write. Only an object can be written into: a primitive
+ * would be a 500, and a function reaches what every object shares
+ * (`profile.toString.x`). An array takes no index far past its end, which
+ * would make a list of any length out of a few bytes of payload.
+ */
+export function assertWritableKey(
+  target: unknown,
+  key: string,
+  value: unknown,
+  path: string,
+  maxArrayLength: number
+): void {
+  const refuse = () => {
+    throw new UnsafeClientInputException(`Livewire: [${path}] cannot be updated from the browser`)
+  }
+
+  if (target === null || typeof target !== 'object') refuse()
+  if (!Array.isArray(target)) return
+
+  const limit = Math.max(target.length, maxArrayLength)
+  if (key === 'length') {
+    if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > limit) refuse()
+    return
+  }
+
+  if (/^\d+$/.test(key) && Number(key) >= Math.max(target.length + 1, maxArrayLength)) refuse()
 }
 
 /**

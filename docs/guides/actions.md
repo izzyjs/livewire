@@ -267,10 +267,27 @@ export default class AnalyticsTracker extends Component {
 
 Calling `this.skipRender()` optimizes performance by returning a lightweight update response without HTML payload.
 
+## Handling Exceptions
+
+Like Livewire's `exception($e, $stopPropagation)`, a component may handle what its actions throw. Call `stopPropagation()` and the request goes on: the remaining actions run and the component renders.
+
+```ts
+export default class CreateCompany extends Component {
+  async exception(error: unknown, stopPropagation: () => void) {
+    if (!(error instanceof DuplicatedDocument)) return
+
+    this.addError('document', 'Already registered')
+    stopPropagation()
+  }
+}
+```
+
+What is not stopped is thrown as before. Decorators and component hooks get the same call after the component.
+
 ## Security Concerns & Call Limits
 
 1. **Always authorize inside the action**: The client fully controls which action is called and with what parameters — hiding a button in the template does not stop someone from invoking the underlying method directly via `$wire`. Check ownership/permissions with your normal authorization logic (a policy, a `bouncer` check, a manual query) at the top of every action that mutates or reads sensitive data.
-2. **Public Methods Only**: Only public instance methods declared on component classes can be called via actions. `render()` and any method whose name starts with an underscore (`_`) are excluded from the callable list (a small set of internal upload-handling methods are explicitly allow-listed back in). Note that TypeScript's `private`/`protected` keywords are compile-time only and do **not** hide a method from this check at runtime — the underscore prefix (`_helper()`) is the only convention actually enforced here, so use it for any method that must never be reachable as an action.
+2. **Public Methods Only**: Only public instance methods declared on component classes can be called via actions. `render()` and any method whose name starts with an underscore (`_`) are excluded from the callable list (a small set of internal upload-handling methods are explicitly allow-listed back in). Note that TypeScript's `private`/`protected` keywords are compile-time only and do **not** hide a method from this check at runtime — name a method `_helper()`, `$helper()` or `#helper()` when it must never be reachable as an action.
 3. **Call Limit per Request**: To protect against request flooding, the maximum number of method calls allowed per single request is enforced via configuration (`config.limits.maxCalls`, default `10`):
 
 ```ts

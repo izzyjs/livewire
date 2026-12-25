@@ -19,6 +19,7 @@ import ComponentContext from './component_context.js'
 import string from '@adonisjs/core/helpers/string'
 import {
   assertSafePath,
+  assertWritableKey,
   assignClientObject,
   clientCallableMethods,
   isClientWritableProperty,
@@ -385,6 +386,15 @@ export class RequestHandler {
     // Try to get a synthesizer for this target
     const synth = this.snapshotManager.tryGetSynthesizerByTarget(target, context, path)
 
+    const config = this.config || this.app?.config?.get<Config>('livewire', {}) || ({} as any)
+    assertWritableKey(
+      target,
+      property,
+      leafValue,
+      `${baseProperty}.${path}`,
+      config.limits?.maxArrayLength ?? 10_000
+    )
+
     let toSet: any
     if (isLastSegment) {
       toSet = leafValue
@@ -463,7 +473,8 @@ export class RequestHandler {
       }
 
       if (segments.length > 1) {
-        const propertyValue = component[property]
+        // An empty property becomes an object, as an empty nested value does
+        const propertyValue = component[property] ?? {}
         component[property] = await this.recursivelySetValue(
           property,
           propertyValue,
@@ -833,6 +844,25 @@ export class RequestHandler {
     return undefined
   }
 
+  /**
+   * PHP parity: `exception($e, $stopPropagation)`. The component is asked first,
+   * then decorators and component hooks. Stopped, the request goes on and renders.
+   */
+  protected async stoppedByExceptionHook(component: Component, error: unknown) {
+    let stopped = false
+    const stopPropagation = () => {
+      stopped = true
+    }
+
+    const hooked = component as Component & {
+      exception?: (error: unknown, stopPropagation: () => void) => unknown
+    }
+    await hooked.exception?.(error, stopPropagation)
+    if (!stopped) await this.trigger('exception', component, error, stopPropagation)
+
+    return stopped
+  }
+
   async callMethods(
     component: Component,
     calls: ComponentCall[],
@@ -954,6 +984,12 @@ export class RequestHandler {
         }
       } catch (error: any) {
         debug('callMethods: ERROR in method=%s error=%O', method, error)
+
+        if (await this.stoppedByExceptionHook(component, error)) {
+          returns.push(null)
+          returnsMeta.push(null)
+          continue
+        }
 
         if (isJsonAction) {
           const isValError =

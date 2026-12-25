@@ -57,6 +57,11 @@ export const defaultConfig = {
      * Maximum number of components per request
      */
     maxComponents: 10,
+    /**
+     * Highest length the browser may grow an array to by writing one of its
+     * indexes or its `length`
+     */
+    maxArrayLength: 10_000,
   },
   /**
    * Temporary local storage for wire:model="file" uploads before they're

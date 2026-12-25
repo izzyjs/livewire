@@ -192,6 +192,15 @@ Because this walks the actual middleware stack attached to the matched route, th
 > [!warning]
 > This lookup only works when `router.find(path)` can resolve the stored URL back to a route. If a component is rendered outside of a normal registered route (for example, mounted manually with no matching route pattern), no middleware can be replayed and this protection doesn't apply — make sure any component holding sensitive actions is served from a real, middleware-protected route.
 
+## What the browser may write
+
+Property updates come without a checksum, so Livewire refuses the ones no page would send:
+
+- a path into something that is not an object (`name.x`, `flag.x`, `profile.toString.x`);
+- an array index, or `length`, far past the end of the array. `limits.maxArrayLength` (default `10000`) is how far a list may grow this way.
+
+The type of a whole property is not enforced: a property declared as text may still receive an object. Validate what you use.
+
 ## Snapshot checksums
 
 Between every Livewire request, a snapshot of the component's public state is sent to the browser and returned on the next request. This snapshot is used to rebuild the component server-side without touching the database again for values that haven't changed (see [Hydration](hydration)).

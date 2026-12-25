@@ -171,6 +171,8 @@ const schema = vine.object({ email: vine.string().email() })
 const validated = await this.validateUsing(schema, { email: 'user@example.com' })
 ```
 
+Messages follow the language of the request when `@adonisjs/i18n` is installed: Livewire hands VineJS the same messages provider `request.validateUsing` uses. This applies to `validate()`, `validateUsing()`, Form Objects and real-time validation.
+
 ## Displaying Validation Errors in Templates
 
 Validation errors are automatically shared with Edge templates via the `errors` object. You can also use the `hasError()` and `getFirstError()` component methods directly:
