@@ -33,11 +33,11 @@ import { Form } from './form.js'
 import Json from './features/support_json/json.js'
 import Locked from './features/support_locked_properties/locked.js'
 import { CannotUpdateLockedPropertyException } from './features/support_locked_properties/cannot_update_locked_property_exception.js'
-import { DECORATORS_KEY } from './features/support_decorators/handles_decorators.js'
 import { ucfirst } from './utils/string.js'
 import { DataStore, livewireContext, store } from './store.js'
 import { insertAttributesIntoHtmlRoot } from './utils/html.js'
 import { errors } from '@adonisjs/core/http'
+import { mostDerived } from './features/support_decorators/collect_decorators.js'
 import Layout from './features/support_page_components/layout.js'
 import { Island } from './features/support_islands/island.js'
 import { SupportLazyLoading } from './features/support_lazy_loading/support_lazy_loading.js'
@@ -309,15 +309,7 @@ export class RequestHandler {
    * The `@locked` property that covers `path`, if any.
    */
   protected lockedProperty(component: Component, path: string): string | undefined {
-    const decorators = [...((component as any).getDecorators?.() ?? [])]
-
-    // getDecorators() only sees the concrete class; a lock declared on a
-    // parent class protects its subclasses too.
-    let prototype = Object.getPrototypeOf(component)
-    while (prototype) {
-      if (Object.hasOwn(prototype, DECORATORS_KEY)) decorators.push(...prototype[DECORATORS_KEY])
-      prototype = Object.getPrototypeOf(prototype)
-    }
+    const decorators: any[] = (component as any).getDecorators?.() ?? []
 
     return decorators.find(
       (decorator) =>
@@ -1230,7 +1222,7 @@ export class RequestHandler {
         'wire:effects': JSON.stringify(context.effects),
       }
 
-      const binding = s.get('bindings')[0]
+      const binding = mostDerived<{ inner: string; depth?: number }>(s.get('bindings'))
       if (binding) {
         rootAttributes['x-modelable'] = `$wire.${binding.inner}`
       }

@@ -1,4 +1,5 @@
 import { type Decorator } from './decorator.js'
+import { collectDecorators } from './collect_decorators.js'
 import { type BaseComponent } from '../../base_component.js'
 import { type Constructor } from '../../types.js'
 
@@ -17,13 +18,7 @@ export function HandlesDecorators<T extends Constructor<BaseComponent>>(Base: T)
      */
     getDecorators(): Decorator[] {
       // Get prototype decorators (set by @computed, @on, etc. decorators)
-      // Only get decorators defined on this specific class, not inherited
-      const prototypeDecorators: Decorator[] = Object.hasOwn(
-        this.constructor.prototype,
-        DECORATORS_KEY
-      )
-        ? (this.constructor.prototype as any)[DECORATORS_KEY]
-        : []
+      const prototypeDecorators = collectDecorators(this.constructor.prototype, DECORATORS_KEY)
 
       // Decorators registered by TypeScript decorators live on a prototype and
       // therefore are process-wide templates. Clone once per component so

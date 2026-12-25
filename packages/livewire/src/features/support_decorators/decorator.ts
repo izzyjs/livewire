@@ -4,6 +4,12 @@ import ComponentHook from '../../component_hook.js'
 export abstract class Decorator extends ComponentHook {
   declare component: Component
 
+  /** Decorated property/method name; undefined for class decorators */
+  declare member?: string
+
+  /** Prototype depth of the declaring class; higher overrides lower */
+  declare depth?: number
+
   /**
    * Class decorators are registered once on a component prototype. They are
    * templates, not lifecycle instances: each component instance must receive

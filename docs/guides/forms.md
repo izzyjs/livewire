@@ -211,7 +211,7 @@ async postComment() {
 
 ## Custom Validation Logic
 
-For validation rules that don't map cleanly onto individual `@validate()` schemas (cross-field checks, dynamic rules), define a `rules()` method instead — it takes priority over `@validate()` decorators when `this.validate()` is called:
+For validation rules that don't map cleanly onto individual `@validate()` schemas (cross-field checks, dynamic rules), define a `rules()` method instead — it takes priority over `@validate()` decorators when `this.validate()` is called. A form with neither throws. With `rules()`, fields without `@validate` need an initializer (`title = ''`), not `declare`:
 
 ```ts
 import { Form, type HasValidate } from 'adonisjs-livewire'

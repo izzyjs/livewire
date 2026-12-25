@@ -1,6 +1,7 @@
 import { callWithDependencies } from '../../utils/invoke.js'
 import ComponentHook from '../../component_hook.js'
 import { store } from '../../store.js'
+import { findListener } from './find_listener.js'
 
 export class SupportEvents extends ComponentHook {
   async call(
@@ -12,9 +13,7 @@ export class SupportEvents extends ComponentHook {
   ) {
     if (method === '__dispatch') {
       let [name, args] = params
-      let ev = store(this.component)
-        .get('listeners')
-        .find((l) => l.name === name)
+      let ev = findListener(this.component, name)
 
       if (ev && typeof this.component[ev.event] === 'function') {
         await callWithDependencies(this.component, ev.event, [args])

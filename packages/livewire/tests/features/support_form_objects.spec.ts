@@ -69,6 +69,15 @@ class SimpleForm extends Form {
 registerFormClass('SimpleForm', SimpleForm as unknown as new () => Form)
 
 /**
+ * Form whose rules() accept any string
+ */
+class PassthroughForm extends SimpleForm {
+  rules() {
+    return vine.object({ name: vine.string(), email: vine.string() })
+  }
+}
+
+/**
  * Mock Component for testing Form integration
  */
 class MockComponent {
@@ -514,25 +523,16 @@ test.group('Form Objects - Validation with @validate decorator', () => {
     })
   })
 
-  test('form without validation rules returns all data', async ({ assert }) => {
+  test('form without validation rules throws', async ({ assert }) => {
     const formInstance = new SimpleForm()
-    const component = new MockComponent()
 
-    formInstance.setComponent(component as any, 'form')
+    formInstance.setComponent(new MockComponent() as any, 'form')
 
-    formInstance.name = 'John'
-    formInstance.email = 'john@example.com'
-
-    const data = await formInstance.validate()
-
-    assert.deepEqual(data, {
-      name: 'John',
-      email: 'john@example.com',
-    })
+    await assert.rejects(() => formInstance.validate(), /No validation schema found/)
   })
 
   test('validate({ normalize: true }) coerces empty strings to null', async ({ assert }) => {
-    const formInstance = new SimpleForm()
+    const formInstance = new PassthroughForm()
     const component = new MockComponent()
 
     formInstance.setComponent(component as any, 'form')
@@ -551,7 +551,7 @@ test.group('Form Objects - Validation with @validate decorator', () => {
   test('validate() without options leaves empty strings untouched (regression)', async ({
     assert,
   }) => {
-    const formInstance = new SimpleForm()
+    const formInstance = new PassthroughForm()
     const component = new MockComponent()
 
     formInstance.setComponent(component as any, 'form')

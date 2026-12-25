@@ -6,6 +6,8 @@ import { relative } from 'node:path'
 import Locked from '../features/support_locked_properties/locked.js'
 import Computed from '../features/support_computed/computed.js'
 
+import { collectDecorators } from '../features/support_decorators/collect_decorators.js'
+
 const DECORATORS_KEY = Symbol.for('livewire:decorators')
 
 export interface ComponentMeta {
@@ -35,19 +37,10 @@ export async function componentMeta(
   }
   try {
     const Ctor = await livewire.resolveComponent(name)
-    const decorators: unknown[] = Object.hasOwn(Ctor.prototype, DECORATORS_KEY)
-      ? Ctor.prototype[DECORATORS_KEY]
-      : []
-    for (const decorator of decorators) {
-      if (decorator instanceof Computed) meta.computed.push(decorator.name)
-    }
-    // Unlike other decorators, `@locked()` also applies to subclasses
     const locked = new Set<string>()
-    for (let proto = Ctor.prototype; proto; proto = Object.getPrototypeOf(proto)) {
-      if (!Object.hasOwn(proto, DECORATORS_KEY)) continue
-      for (const decorator of proto[DECORATORS_KEY]) {
-        if (decorator instanceof Locked) locked.add(decorator.name)
-      }
+    for (const decorator of collectDecorators(Ctor.prototype, DECORATORS_KEY)) {
+      if (decorator instanceof Computed) meta.computed.push(decorator.name)
+      if (decorator instanceof Locked) locked.add(decorator.name)
     }
     meta.locked = [...locked]
   } catch {}

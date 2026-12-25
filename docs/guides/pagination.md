@@ -52,7 +52,7 @@ export default class ShowPosts extends compose(Component, WithPagination) {
 }
 ```
 
-Why the inversion: a mixin can hand a component a plain property, but it can't reach into whatever further subclasses it to register a decorator the way `@url()` needs — that's a real TypeScript/JavaScript constraint, not a corner cut. Without `@url()`, `page` still works for in-session navigation; it just won't survive a full page reload or be shareable as a link. See [URL Query Parameters](url) for `@url()` itself.
+URL sync is opt-in through `@url()`. Without `@url()`, `page` still works for in-session navigation; it just won't survive a full page reload or be shareable as a link. See [URL Query Parameters](url) for `@url()` itself.
 
 ## Customizing Scroll Behavior
 

@@ -13,6 +13,7 @@ export default class Modelable extends Decorator {
     store(this.component).push('bindings', {
       outer: this.outer,
       inner: this.inner,
+      ...(this.depth && { depth: this.depth }),
     })
   }
 }

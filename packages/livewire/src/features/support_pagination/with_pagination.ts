@@ -22,13 +22,8 @@ export interface Paginatable<TResult> {
  * every example) and the navigation methods (`setPage`/`gotoPage`/
  * `nextPage`/`previousPage`/`resetPage`) plus a `paginate()` helper.
  *
- * Query-string sync is NOT automatic, unlike the PHP trait — a mixin
- * can declare a plain property fine, but it can't reach into a further
- * subclass and register a `@url()`-style decorator on it (decorators
- * are only visible on the exact class they're applied to, not
- * inherited through a mixin's own class — verified empirically, not
- * assumed). Add `@url()` yourself on top if you want `page` synced to
- * the address bar:
+ * Query-string sync is NOT automatic, unlike the PHP trait. Add `@url()`
+ * yourself on top if you want `page` synced to the address bar:
  *
  * ```ts
  * export default class ShowPosts extends compose(Component, WithPagination) {

@@ -485,7 +485,7 @@ test.group('On Decorator - Use @on', () => {
         const listeners = store(component).get('listeners')
         assert.isArray(listeners)
         assert.lengthOf(listeners, 1)
-        assert.deepEqual(listeners[0], {
+        assert.include(listeners[0], {
           name: 'user-created',
           event: 'handleUserCreated',
         })
@@ -525,7 +525,7 @@ test.group('On Decorator - Use @on', () => {
         }
 
         const listeners = store(component).get('listeners')
-        assert.deepEqual(listeners[0], {
+        assert.include(listeners[0], {
           name: 'onUserDeleted',
           event: 'onUserDeleted',
         })
