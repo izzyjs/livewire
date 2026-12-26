@@ -189,6 +189,7 @@ const INTERNAL_LIVEWIRE_ROUTES = new Set([
   '/livewire.js',
   '/livewire.css',
   '/livewire-styles.js',
+  '/livewire-updates.js',
   '/livewire-transmit.js',
 ])
 

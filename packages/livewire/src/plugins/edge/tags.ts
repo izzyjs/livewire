@@ -193,6 +193,9 @@ export const livewireScriptsTag = (version: string): TagContract => ({
         '`<script${nonce} src="/livewire-styles.js?v=' +
         version +
         '"></script>` + ' +
+        '`<script${nonce} src="/livewire-updates.js?v=' +
+        version +
+        '"></script>` + ' +
         '`<script${nonce} src="/livewire-transmit.js?v=' +
         version +
         '"></script>` + ' +

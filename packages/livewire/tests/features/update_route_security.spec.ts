@@ -329,6 +329,7 @@ test.group('Update route matching & fail-closed security (Suspicion 2)', () => {
       ['/livewire.js', 'GET'],
       ['/livewire.css', 'GET'],
       ['/livewire-styles.js', 'GET'],
+      ['/livewire-updates.js', 'GET'],
       ['/livewire-transmit.js', 'GET'],
       ['/__livewire/mcp', 'GET'],
       ['/__livewire/devtools.js', 'GET'],
