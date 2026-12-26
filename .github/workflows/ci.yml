@@ -30,5 +30,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # Without it the browser tests cannot launch Chromium
+      - name: Install Chromium
+        run: pnpm --filter adonisjs-livewire exec playwright install --with-deps chromium
+
       - name: Test
         run: pnpm quick:test
