@@ -94,6 +94,10 @@ export default class LivewireProvider {
       `${currentDirname}/../assets/livewire-styles.js`,
       'utf-8'
     )
+    let livewireUpdatesJs = fs.readFileSync(
+      `${currentDirname}/../assets/livewire-updates.js`,
+      'utf-8'
+    )
     let livewireTransmitJs = fs.readFileSync(
       `${currentDirname}/../assets/livewire-transmit.js`,
       'utf-8'
@@ -198,6 +202,13 @@ export default class LivewireProvider {
       response.header('Cache-Control', 'public, max-age=31536000')
 
       return livewireStylesJs
+    })
+
+    router.get('/livewire-updates.js', async ({ response }) => {
+      response.type('text/javascript')
+      response.header('Cache-Control', 'public, max-age=31536000')
+
+      return livewireUpdatesJs
     })
 
     router.get('/livewire-transmit.js', async ({ response }) => {
