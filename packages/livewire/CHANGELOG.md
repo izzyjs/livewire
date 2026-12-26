@@ -1,5 +1,11 @@
 # adonisjs-livewire
 
+## 2.9.1
+
+### Patch Changes
+
+- [#53](https://github.com/izzyjs/livewire/pull/53) [`fd1741e`](https://github.com/izzyjs/livewire/commit/fd1741ef4799d75f25a9ae19d75374b2d59571be) Thanks [@lncitador](https://github.com/lncitador)! - Keep what is typed or changed while a request is on the way. When the client sent an object or array as a whole (for example two fields of the same row), the answer could undo a value changed after the request left, such as a half typed time field being cleared.
+
 ## 2.9.0
 
 ### Minor Changes
