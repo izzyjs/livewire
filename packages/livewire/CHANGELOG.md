@@ -1,5 +1,13 @@
 # adonisjs-livewire
 
+## 2.9.2
+
+### Patch Changes
+
+- [#56](https://github.com/izzyjs/livewire/pull/56) [`2f275b2`](https://github.com/izzyjs/livewire/commit/2f275b26c2cc94c6ae68ad4380741f3aa9654a72) Thanks [@lncitador](https://github.com/lncitador)! - Security hardening of client input on `/livewire/update`: the verified snapshot data is no longer changed during hydration, classes without a synthesizer are sent as plain JSON, pagination methods called from the browser only accept page properties and the page is always an integer of at least 1, and `limits.maxSize` is now enforced.
+
+  `limits.maxComponents` is now unset by default and enforced only when configured. Page navigation from the browser runs the `updating*` / `updated*` hooks.
+
 ## 2.9.1
 
 ### Patch Changes
