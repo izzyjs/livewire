@@ -4,6 +4,8 @@ import ComponentContext from '../src/component_context.js'
 import { Checksum } from '../src/checksum.js'
 import { setupApp } from './helpers.js'
 import { Synth } from '../src/synthesizers/synth.js'
+import { ArraySynth } from '../src/synthesizers/array.js'
+import { DateSynth } from '../src/synthesizers/date.js'
 import { DataStore, livewireContext } from '../src/store.js'
 
 class FakeComponent {
@@ -367,5 +369,61 @@ test.group('SnapshotManager', () => {
         })
       }
     )
+  })
+})
+
+test.group('SnapshotManager | signed metadata', () => {
+  test('an unknown class instance is dehydrated with its children escaped', async ({ assert }) => {
+    const { app } = await setupApp()
+    const manager = new SnapshotManager(app, new Checksum('k'), () => [ArraySynth])
+    const context = new ComponentContext(new FakeComponent('1', 'Test') as any)
+    class Dto {
+      constructor(public payload: any) {}
+    }
+
+    const out = await manager.dehydrate(new Dto([null, { s: 'mdl' }]), context, 'dto')
+
+    assert.equal(out.payload[1].s, 'arr')
+    assert.isUndefined(await manager.dehydrate(Symbol('x'), context, 'dto'))
+  })
+
+  test('an object literal with toJSON only sends what toJSON returns', async ({ assert }) => {
+    const { app } = await setupApp()
+    const manager = new SnapshotManager(app, new Checksum('k'), () => [ArraySynth, DateSynth])
+    const context = new ComponentContext(new FakeComponent('1', 'Test') as any)
+    const send = async (value: any) =>
+      JSON.parse(JSON.stringify(await manager.dehydrate(value, context, 'p')))
+    const iso = '2020-01-01T00:00:00.000Z'
+
+    assert.deepEqual(await send({ secret: 's', toJSON: () => ({ name: 'a' }) }), { name: 'a' })
+    assert.deepEqual(await send({ toJSON: () => new Date(iso) }), [iso, { s: 'date' }])
+    const list = await send({ toJSON: () => [null, { s: 'mdl' }] })
+    assert.equal(list[1].s, 'arr')
+    const self = {
+      name: 'a',
+      secret: 's',
+      toJSON() {
+        return { ...this, secret: undefined }
+      },
+    }
+    assert.deepEqual(await send(self), { name: 'a' })
+  })
+
+  test('a child renamed by its synth is still hydrated on update', async ({ assert }) => {
+    const { app } = await setupApp()
+    class RenamingSynth extends Synth {
+      static key = 'ren'
+      async hydrate(value: any, _meta: any, hydrateChild: any) {
+        return { x: await hydrateChild('renamed', value.a) }
+      }
+    }
+    const manager = new SnapshotManager(app, new Checksum('k'), () => [RenamingSynth, DateSynth])
+    const context = new ComponentContext(new FakeComponent('1', 'Test') as any)
+    const iso = '2020-01-01T00:00:00.000Z'
+    const data = { p: [{ a: [iso, { s: 'date' }] }, { s: 'ren' }] }
+
+    await manager.hydrate(structuredClone(data.p), context, 'p')
+
+    assert.instanceOf(await manager.hydrateForUpdate(data, ['p', 'a'], iso, context), Date)
   })
 })

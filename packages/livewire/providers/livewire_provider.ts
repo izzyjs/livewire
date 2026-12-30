@@ -2,7 +2,7 @@
 
 import type { ApplicationService } from '@adonisjs/core/types'
 import fs from 'node:fs'
-import { type Route } from '@adonisjs/core/http'
+import { errors, type Route } from '@adonisjs/core/http'
 import { SupportLazyLoading } from '../src/features/support_lazy_loading/support_lazy_loading.js'
 import edge, { type Edge } from 'edge.js'
 import path, { dirname } from 'node:path'
@@ -265,7 +265,20 @@ export default class LivewireProvider {
     }
 
     router.post('/livewire/update', async (ctx) => {
+      // `??`: an explicit `undefined` in the config must not disable the size limit
+      const maxSize = config.limits?.maxSize ?? defaultConfig.limits.maxSize
+      // Unlimited unless the app sets it
+      const maxComponents = config.limits?.maxComponents ?? Infinity
+      // Measured on the bytes received: content-length is absent on chunked requests.
+      const payload = ctx.request.raw() ?? JSON.stringify(ctx.request.body()) ?? ''
+      if (Buffer.byteLength(payload) > maxSize) {
+        throw errors.E_HTTP_REQUEST_ABORTED.invoke('Payload too large', 413)
+      }
+
       let components = ctx.request.input('components', [])
+      if (!Array.isArray(components) || components.length > maxComponents) {
+        throw errors.E_HTTP_REQUEST_ABORTED.invoke('Invalid components payload', 400)
+      }
       debug('processing Livewire update request with %d components', components.length)
 
       let result: any = {

@@ -144,6 +144,29 @@ test.group('WithPagination (opt-in trait)', () => {
     assert.deepEqual(result, { data: ['row1', 'row2'] })
   })
 
+  test('paginate() never passes an invalid page to the query builder', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { app, component } = await buildComponent()
+    cleanup(() => app.terminate())
+
+    for (const value of ['abc', -1, 0, 1.5, Number.NaN, Infinity, {}, null]) {
+      component.page = value as any
+      let received: unknown
+      await component.paginate({
+        async paginate(page: number) {
+          received = page
+          return {}
+        },
+      })
+      assert.strictEqual(received, 1)
+
+      component.setPage(value as any)
+      assert.strictEqual(component.page, 1)
+    }
+  })
+
   test('paginate() defaults perPage to 20 when omitted', async ({ assert, cleanup }) => {
     const { app, component } = await buildComponent()
     cleanup(() => app.terminate())

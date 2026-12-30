@@ -135,7 +135,7 @@ test.group('defineConfig', () => {
     assert.deepEqual(config.limits, {
       maxCalls: 10,
       maxSize: 1024 * 1024,
-      maxComponents: 10,
+      maxComponents: undefined,
       maxArrayLength: 10_000,
     })
   })
@@ -149,7 +149,7 @@ test.group('defineConfig', () => {
 
     assert.equal(config.limits.maxCalls, 5)
     assert.equal(config.limits.maxSize, 1024 * 1024) // Default preserved
-    assert.equal(config.limits.maxComponents, 10) // Default preserved
+    assert.isUndefined(config.limits.maxComponents) // Default preserved
   })
 
   test('should override all limits config', async ({ assert }) => {

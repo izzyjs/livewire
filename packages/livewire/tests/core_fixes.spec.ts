@@ -118,7 +118,10 @@ test.group('SnapshotManager | dehydrate', () => {
     const warn = console.warn
     console.warn = (...args: any[]) => logged.push(args.join(' '))
     try {
-      assert.strictEqual(await snapshots.dehydrate(target, context, 'h'), target)
+      assert.deepEqual(
+        await snapshots.dehydrate(target, context, 'h'),
+        JSON.parse(JSON.stringify(target))
+      )
     } finally {
       console.warn = warn
     }
