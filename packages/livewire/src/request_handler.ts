@@ -31,6 +31,14 @@ import {
 import { Component as ComponentClass } from './component.js'
 import { Form } from './form.js'
 import Json from './features/support_json/json.js'
+import Url from './features/support_query_string/url.js'
+import { findListener } from './features/support_events/find_listener.js'
+import {
+  isPaginationMethod,
+  inheritsPaginationMethod,
+  navigatingComponents,
+  refusedPageNames,
+} from './features/support_pagination/with_pagination.js'
 import Locked from './features/support_locked_properties/locked.js'
 import { CannotUpdateLockedPropertyException } from './features/support_locked_properties/cannot_update_locked_property_exception.js'
 import { ucfirst } from './utils/string.js'
@@ -328,15 +336,35 @@ export class RequestHandler {
     if (method === '__dispatch') {
       // The listener receives the event payload as its first argument
       const [event, payload] = params ?? []
+      // A navigation method only takes a page name from a payload that is a string
+      const args = (listener: string) =>
+        isPaginationMethod((component as any)[listener]) && typeof payload !== 'string'
+          ? []
+          : [payload]
       const listeners: Record<string, any> = (component as any).getListeners?.() ?? {}
       if (Object.hasOwn(listeners, event)) {
-        this.assertWritableArgument(component, listeners[event], [payload])
+        this.assertWritableArgument(component, listeners[event], args(listeners[event]))
       }
+      // `@on()` listeners receive the payload too
+      const attribute = findListener(component, event)
+      if (attribute) this.assertWritableArgument(component, attribute.event, args(attribute.event))
       return
     }
 
     const index = PROPERTY_NAME_ARGUMENT.get(method)
-    const name = index === undefined ? undefined : params?.[index]
+    if (index === undefined) return
+
+    let name = params?.[index]
+    const paginates = isPaginationMethod((component as any)[method])
+    if (paginates) {
+      if (Array.isArray(name)) {
+        throw new UnsafeClientInputException(
+          `Livewire: property [${name}] cannot be updated from the browser`
+        )
+      }
+      // As the trait does: no name, or an event payload object, means `page`
+      if (name === undefined || name === null || typeof name === 'object') name = 'page'
+    }
     if (name === undefined || name === null) return
 
     const path = String(name)
@@ -357,6 +385,38 @@ export class RequestHandler {
     }
 
     this.assertNotLocked(component, path)
+
+    // Only the navigation methods are left that can be overridden and end in `Page`
+    const overridesPagination = !paginates && method.endsWith('Page')
+    if ((paginates || overridesPagination) && !this.isPageProperty(component, path)) {
+      if (overridesPagination) {
+        refusedPageNames.set(component, path)
+        return
+      }
+      throw new UnsafeClientInputException(
+        `Livewire: property [${path}] cannot be updated from the browser`
+      )
+    }
+  }
+
+  /**
+   * What the browser may name as a paginator: `page`, a property holding a
+   * number, or one bound to the query string with `@url()`.
+   */
+  protected isPageProperty(component: Component, name: string): boolean {
+    if (name === 'page') return true
+
+    const decorators: any[] = (component as any).getDecorators?.() ?? []
+    if (decorators.some((decorator) => decorator instanceof Url && decorator.name === name)) {
+      return true
+    }
+
+    if (!isClientWritableProperty(component, name)) return false
+    const value = component[name]
+    return (
+      (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+      Number.isFinite(Number(value))
+    )
   }
 
   /**
@@ -426,8 +486,22 @@ export class RequestHandler {
     component: Component,
     updates: Record<string, any>,
     data: Record<string, any>,
-    context: ComponentContext
+    context: ComponentContext,
+    navigation = false
   ) {
+    // A generic hook that resets the page on any change would undo the navigation itself.
+    // shortcut: resetPage() is ignored there; `this.page = 1` or setPage(1) still pins the
+    // page. Revisit if PHP parity needs generic hooks to veto a navigation.
+    const genericHook = async (hook: 'updating' | 'updated', property: string, value: unknown) => {
+      if (typeof component[hook] !== 'function') return
+      if (navigation) navigatingComponents.add(component)
+      try {
+        await component[hook](property, value)
+      } finally {
+        navigatingComponents.delete(component)
+      }
+    }
+
     for (const key of Object.keys(updates)) {
       const segments = key.split('.')
       const property = segments[0]
@@ -457,9 +531,7 @@ export class RequestHandler {
         continue
       }
 
-      if (typeof component['updating'] === 'function') {
-        await component['updating'](property, child)
-      }
+      await genericHook('updating', property, child)
 
       let updatingPropMethod = `updating${ucfirst(property)}`
 
@@ -502,9 +574,7 @@ export class RequestHandler {
         if (typeof callback === 'function') await callback()
       }
 
-      if (typeof component['updated'] === 'function') {
-        await component['updated'](property, child)
-      }
+      await genericHook('updated', property, child)
 
       let updatedPropMethod = `updated${ucfirst(property)}`
 
@@ -756,7 +826,8 @@ export class RequestHandler {
       await beforeHydrate()
     }
 
-    let data = snapshot['data']
+    // Hydration writes into what it reads: the verified snapshot stays as signed
+    let data = structuredClone(snapshot['data'])
     let name = snapshot['memo']['name']
     let id = snapshot['memo']['id']
 
@@ -856,6 +927,52 @@ export class RequestHandler {
     return stopped
   }
 
+  /**
+   * Current values of the properties a navigation call from the browser may
+   * write, so the change can go through updateProperties() like `$set`.
+   */
+  protected pageValues(component: any, method: string, params: any[]): Map<string, unknown> {
+    let targets = [method]
+    let args = params
+    if (method === '__dispatch') {
+      const [event, payload] = params ?? []
+      const listeners: Record<string, any> = component.getListeners?.() ?? {}
+      targets = [
+        Object.hasOwn(listeners, event) ? listeners[event] : undefined,
+        findListener(component, event)?.event,
+      ]
+      args = [payload]
+    }
+
+    const values = new Map<string, unknown>()
+    for (const target of targets) {
+      if (!target || !inheritsPaginationMethod(component, target)) continue
+      const arg = args?.[PROPERTY_NAME_ARGUMENT.get(target)!]
+      const name = typeof arg === 'string' ? arg : 'page'
+      if (this.isPageProperty(component, name) && !this.lockedProperty(component, name)) {
+        values.set(name, component[name])
+      }
+    }
+    return values
+  }
+
+  /** Undo each direct page write and apply it again with the update hooks. */
+  protected async applyPageWrites(
+    component: any,
+    before: Map<string, unknown>,
+    context: ComponentContext
+  ) {
+    for (const [name, old] of before) {
+      const next = component[name]
+      component[name] = old
+      // Settled: a throwing `updated*` hook must not roll the value back
+      before.delete(name)
+      if (next !== old) {
+        await this.updateProperties(component, { [name]: next }, {}, context, true)
+      }
+    }
+  }
+
   async callMethods(
     component: Component,
     calls: ComponentCall[],
@@ -892,10 +1009,14 @@ export class RequestHandler {
         )
       }
 
+      // Once per call: a `__dispatch` validates several listeners and keeps every mark
+      refusedPageNames.delete(component)
       this.assertWritableArgument(component, method, params)
 
       const decorators = (component as any).getDecorators?.() || []
       const isJsonAction = decorators.some((d: any) => d instanceof Json && d.name === method)
+
+      const pages = this.pageValues(component, method, params)
 
       try {
         let earlyReturnCalled = false
@@ -929,6 +1050,7 @@ export class RequestHandler {
         if (method === '__dispatch') {
           // SupportEvents already ran the listener from the "call" hook
           // above; running it again here fired every listener twice.
+          await this.applyPageWrites(component, pages, context)
           returns.push(null)
           returnsMeta.push(null)
         } else if (method === '__lazyLoad') {
@@ -968,6 +1090,7 @@ export class RequestHandler {
           returnsMeta.push(null)
         } else if (typeof (component as any)[method] === 'function') {
           let result = await callWithDependencies(component, method, params)
+          await this.applyPageWrites(component, pages, context)
           returns.push(result)
           returnsMeta.push(null)
         } else {
@@ -976,6 +1099,8 @@ export class RequestHandler {
         }
       } catch (error: any) {
         debug('callMethods: ERROR in method=%s error=%O', method, error)
+        // A call that failed half-way leaves no page written without hooks
+        for (const [name, old] of pages) (component as any)[name] = old
 
         if (await this.stoppedByExceptionHook(component, error)) {
           returns.push(null)

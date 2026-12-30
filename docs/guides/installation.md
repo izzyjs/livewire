@@ -160,7 +160,7 @@ const livewireConfig = defineConfig({
   limits: {
     maxCalls: 10,
     maxSize: 1024 * 1024, // 1MB
-    maxComponents: 10,
+    // maxComponents: 50, // no limit unless set
   },
 
   /**

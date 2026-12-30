@@ -54,9 +54,10 @@ export const defaultConfig = {
      */
     maxSize: 1024 * 1024,
     /**
-     * Maximum number of components per request
+     * Maximum number of components per request. No limit unless set: the
+     * client bundles every non-isolated component into one request.
      */
-    maxComponents: 10,
+    maxComponents: undefined as number | undefined,
     /**
      * Highest length the browser may grow an array to by writing one of its
      * indexes or its `length`

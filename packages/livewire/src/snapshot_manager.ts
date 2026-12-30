@@ -122,6 +122,17 @@ export class SnapshotManager {
     // be sent raw. Copy-on-write, so the component's own object is never
     // touched and the common all-plain case allocates nothing.
     if (isPlainObject(target)) {
+      // An object literal with `toJSON` decides what is sent, as in JSON.stringify
+      if (typeof target.toJSON === 'function') {
+        const json = target.toJSON()
+        // `{ ...this }` copies `toJSON` along: drop it so it is not called again
+        return this.dehydrate(
+          isPlainObject(json) ? { ...json, toJSON: undefined } : json,
+          context,
+          path
+        )
+      }
+
       let out: Record<string, any> | null = null
       for (const key of Object.keys(target)) {
         const child = target[key]
@@ -141,7 +152,12 @@ export class SnapshotManager {
       // A class instance no synthesizer knows. Kept for compatibility (it
       // is sent as its JSON form), but never logged with its contents.
       warnUnsupportedOnce(target)
-      return target
+      if (Array.isArray(target)) return target
+
+      // Its children are escaped like any others: a tuple inside must not
+      // reach the snapshot as one
+      const json = JSON.stringify(target)
+      return json === undefined ? undefined : this.dehydrate(JSON.parse(json), context, path)
     }
 
     debug('dehydrating property at path %s with %s', path, synth.getKey())
@@ -219,10 +235,17 @@ export class SnapshotManager {
       return value
     }
 
+    context.hydratedPaths.add(path)
     const synth = this.propertySynth(meta['s'], context, path)
 
     return await synth.hydrate(value, meta, async (name: string, child: any) => {
-      return await this.hydrate(child, context, `${path}.${name}`)
+      // A synth may name a child differently from its key in the snapshot,
+      // and updates address the key
+      let key = name
+      if (typeof child === 'object' && value?.[name] !== child) {
+        key = Object.keys(value ?? {}).find((k) => value[k] === child) ?? name
+      }
+      return await this.hydrate(child, context, `${path}.${key}`)
     })
   }
 
@@ -260,7 +283,9 @@ export class SnapshotManager {
     context: ComponentContext
   ) {
     const path = segments.join('.')
-    const meta = this.metaForPath(data, segments)
+    // A tuple that was never hydrated (a synth that keeps its children raw)
+    // may have been written by the client: it is data, not metadata
+    const meta = context.hydratedPaths.has(path) ? this.metaForPath(data, segments) : null
     if (!meta) return value
 
     const synth = this.propertySynth(meta['s'], context, path)

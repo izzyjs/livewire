@@ -1,6 +1,8 @@
 export default class ComponentContext {
   effects: { [key: string]: any } = {}
   memo: { [key: string]: any } = {}
+  /** Paths hydrated from a tuple of the signed snapshot: only these are honoured in updates */
+  hydratedPaths = new Set<string>()
 
   constructor(
     public component: any,

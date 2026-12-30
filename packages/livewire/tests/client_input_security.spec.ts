@@ -9,6 +9,9 @@ import { edgePluginLivewire } from '../src/plugins/edge/plugin.js'
 import { SupportDecorators } from '../src/features/support_decorators/support_decorators.js'
 import { SupportEvents } from '../src/features/support_events/support_events.js'
 import { ModelSynth } from '../src/synthesizers/model.js'
+import { DateSynth } from '../src/synthesizers/date.js'
+import { ArraySynth } from '../src/synthesizers/array.js'
+import { Synth } from '../src/synthesizers/synth.js'
 import { assignClientObject } from '../src/utils/client_input.js'
 import { locked, form } from '../src/decorators/index.js'
 import { Form } from '../src/form.js'
@@ -364,5 +367,128 @@ test.group('client input | @form() properties', () => {
 
     await assert.rejects(() => update({ 'form.__proto__.polluted': 1 }), /refusing to update/)
     assert.isUndefined((Object.prototype as any).polluted)
+  })
+})
+
+/** A synthesizer relying on the base dehydrate: its value travels unescaped */
+class Raw {
+  a: any = null
+}
+
+class RawSynth extends Synth {
+  static key = 'raw'
+
+  static match(target: any) {
+    return target instanceof Raw
+  }
+
+  async dehydrate(target: Raw) {
+    return [{ ...target }, {}]
+  }
+
+  async hydrate(value: any) {
+    return Object.assign(new Raw(), value)
+  }
+}
+
+let loads = 0
+
+class Spy extends BaseModel {
+  static async find(): Promise<any> {
+    loads++
+    return new Spy()
+  }
+}
+
+const seen: any[] = []
+
+class Bag extends Component {
+  list: any[] = []
+  map: Record<string, any> = {}
+  raw = new Raw()
+
+  async render() {
+    seen.push(this.list[0], this.map.a, this.raw.a)
+    return this.view.renderRaw('<div></div>')
+  }
+}
+
+test.group('client input | tuples written by the client stay data', () => {
+  test('{prop} keeps a {s} tuple as data across updates and requests')
+    .with(['mdl', 'date'].flatMap((s) => ['list.0', 'map.a', 'raw.a'].map((prop) => ({ s, prop }))))
+    .run(async ({ assert, cleanup }, { s, prop }) => {
+      const { app } = await setupApp()
+      cleanup(() => app.terminate())
+      const { livewire, ctx } = await boot(app, cleanup)
+      ModelSynth.register('Spy', Spy)
+      Livewire.PROPERTY_SYNTHESIZERS = [ModelSynth, DateSynth, RawSynth, ArraySynth]
+      livewire.component('bag', Bag)
+      loads = 0
+      seen.length = 0
+
+      const tuple =
+        s === 'mdl' ? [null, { s, model: 'Spy', key: 1 }] : ['2020-01-01T00:00:00.000Z', { s }]
+      const html = (await livewire.mount(ctx, 'bag'))!
+      let snapshot = JSON.parse(html.match(/wire:snapshot="([^"]+)"/)![1].replace(/&quot;/g, '"'))
+
+      // one write per request: from the second on, the signed data already holds it
+      const updates = { [prop]: tuple }
+      ;[snapshot] = await livewire.update(ctx, snapshot, updates, [])
+      ;[snapshot] = await livewire.update(ctx, snapshot, updates, [])
+      await livewire.update(ctx, snapshot, updates, [])
+
+      assert.equal(loads, 0)
+      for (const value of seen) assert.isFalse(value instanceof Date || value instanceof Spy)
+    })
+
+  test('{prop} inside a container sent in the same request keeps a {s} tuple as data')
+    .with(['mdl', 'date'].flatMap((s) => ['list.0', 'map.a', 'raw.a'].map((prop) => ({ s, prop }))))
+    .run(async ({ assert, cleanup }, { s, prop }) => {
+      const { app } = await setupApp()
+      cleanup(() => app.terminate())
+      const { livewire, ctx } = await boot(app, cleanup)
+      ModelSynth.register('Spy', Spy)
+      Livewire.PROPERTY_SYNTHESIZERS = [ModelSynth, DateSynth, RawSynth, ArraySynth]
+      livewire.component('bag', Bag)
+      loads = 0
+      seen.length = 0
+
+      const tuple =
+        s === 'mdl' ? [null, { s, model: 'Spy', key: 1 }] : ['2020-01-01T00:00:00.000Z', { s }]
+      const [name, key] = prop.split('.')
+      const updates = { [name]: name === 'list' ? [tuple] : { [key]: tuple }, [prop]: tuple }
+      const html = (await livewire.mount(ctx, 'bag'))!
+      let snapshot = JSON.parse(html.match(/wire:snapshot="([^"]+)"/)![1].replace(/&quot;/g, '"'))
+
+      ;[snapshot] = await livewire.update(ctx, snapshot, structuredClone(updates), [])
+      ;[snapshot] = await livewire.update(ctx, snapshot, structuredClone(updates), [])
+      await livewire.update(ctx, snapshot, structuredClone(updates), [])
+
+      assert.equal(loads, 0)
+      for (const value of seen) assert.isFalse(value instanceof Date || value instanceof Spy)
+    })
+
+  test('update() leaves the signed snapshot data untouched', async ({ assert, cleanup }) => {
+    const { app } = await setupApp()
+    cleanup(() => app.terminate())
+    const { livewire, ctx } = await boot(app, cleanup)
+    Livewire.PROPERTY_SYNTHESIZERS = [DateSynth, RawSynth, ArraySynth]
+    livewire.component('bag', Bag)
+
+    const html = (await livewire.mount(ctx, 'bag'))!
+    const snapshot = JSON.parse(html.match(/wire:snapshot="([^"]+)"/)![1].replace(/&quot;/g, '"'))
+    delete snapshot.checksum
+    const date = ['2020-01-01T00:00:00.000Z', { s: 'date' }]
+    snapshot.data.map = { a: date }
+    snapshot.data.list = [[structuredClone(date)], { s: 'arr' }]
+    snapshot.checksum = (livewire as any).checksum.generate(snapshot)
+    const signed = structuredClone(snapshot.data)
+    seen.length = 0
+
+    await livewire.update(ctx, snapshot, { 'map.b': 'x', 'list.1': 'y' }, [])
+
+    assert.deepEqual(snapshot.data, signed)
+    assert.instanceOf(seen[0], Date)
+    assert.instanceOf(seen[1], Date)
   })
 })

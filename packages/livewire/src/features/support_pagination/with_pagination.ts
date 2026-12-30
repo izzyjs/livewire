@@ -1,6 +1,7 @@
 import { type BaseComponent } from '../../base_component.js'
 import { type Constructor } from '../../types.js'
 import { attachPaginationLinks } from './attach_links.js'
+import { UnsafeClientInputException } from '../../utils/client_input.js'
 
 /**
  * A duck-typed slice of Lucid's ModelQueryBuilder — just the one method
@@ -10,6 +11,47 @@ import { attachPaginationLinks } from './attach_links.js'
  */
 export interface Paginatable<TResult> {
   paginate(page: number, perPage: number): Promise<TResult>
+}
+
+/** A page is a safe integer from 1 up; anything else the client sent is page 1. */
+export function normalizePage(value: unknown): number {
+  const page = typeof value === 'number' || typeof value === 'string' ? Number(value) : 1
+  return Number.isSafeInteger(page) && page >= 1 ? page : 1
+}
+
+/**
+ * A name the browser sent to an overridden navigation method that isn't a
+ * paginator: the override may run, but `super` must not write it.
+ */
+export const refusedPageNames = new WeakMap<object, string>()
+
+/** Components running a generic update hook for a navigation write: resetPage() is ignored. */
+export const navigatingComponents = new WeakSet<object>()
+
+/** A listener hands over its event payload (`{}`) where the page name goes. */
+function toPageName(component: object, name: unknown): string {
+  if (typeof name !== 'string') return 'page'
+  if (refusedPageNames.get(component) === name) {
+    throw new UnsafeClientInputException(
+      `Livewire: property [${name}] cannot be updated from the browser`
+    )
+  }
+  return name
+}
+
+const mixinMethods = new WeakSet<object>()
+
+/** Whether `method` is one of the trait's own navigation methods, not an override. */
+export function isPaginationMethod(method: unknown): boolean {
+  return typeof method === 'function' && mixinMethods.has(method)
+}
+
+/** Whether `method` is, or overrides, one of the trait's navigation methods. */
+export function inheritsPaginationMethod(component: object, method: string): boolean {
+  for (let target = component; target; target = Object.getPrototypeOf(target)) {
+    if (isPaginationMethod(Object.getOwnPropertyDescriptor(target, method)?.value)) return true
+  }
+  return false
 }
 
 /**
@@ -33,12 +75,12 @@ export interface Paginatable<TResult> {
  * ```
  */
 export function WithPagination<T extends Constructor<BaseComponent>>(Base: T) {
-  return class extends Base {
+  const Paginated = class extends Base {
     page: number = 1
 
     /** Jump directly to a page number, floored at 1. */
     setPage(page: number, pageName: string = 'page'): void {
-      ;(this as any)[pageName] = Math.max(1, page)
+      ;(this as any)[toPageName(this, pageName)] = normalizePage(page)
     }
 
     /** Alias of `setPage`, as in PHP Livewire (`wire:click="gotoPage(3)"`). */
@@ -48,19 +90,21 @@ export function WithPagination<T extends Constructor<BaseComponent>>(Base: T) {
 
     /** Go to the next page. */
     nextPage(pageName: string = 'page'): void {
-      const current = (this as any)[pageName] ?? 1
-      ;(this as any)[pageName] = current + 1
+      const name = toPageName(this, pageName)
+      const next = normalizePage((this as any)[name]) + 1
+      ;(this as any)[name] = normalizePage(Math.min(next, Number.MAX_SAFE_INTEGER))
     }
 
     /** Go to the previous page, floored at 1. */
     previousPage(pageName: string = 'page'): void {
-      const current = (this as any)[pageName] ?? 1
-      ;(this as any)[pageName] = Math.max(1, current - 1)
+      const name = toPageName(this, pageName)
+      ;(this as any)[name] = normalizePage(normalizePage((this as any)[name]) - 1)
     }
 
     /** Reset the page back to 1 — call from an action that changes a filter/search property. */
     resetPage(pageName: string = 'page'): void {
-      ;(this as any)[pageName] = 1
+      if (navigatingComponents.has(this)) return
+      ;(this as any)[toPageName(this, pageName)] = 1
     }
 
     /**
@@ -77,10 +121,18 @@ export function WithPagination<T extends Constructor<BaseComponent>>(Base: T) {
       perPage: number = 20,
       pageName: string = 'page'
     ): Promise<TResult> {
-      const page = (this as any)[pageName] ?? 1
+      const page = normalizePage((this as any)[pageName])
+      // A paginator without an initial value has to exist to be navigated
+      ;(this as any)[pageName] ??= page
       const result = await queryBuilder.paginate(page, perPage)
       attachPaginationLinks(result, this as unknown as BaseComponent, pageName)
       return result
     }
   }
+
+  for (const name of ['setPage', 'gotoPage', 'nextPage', 'previousPage', 'resetPage'] as const) {
+    mixinMethods.add(Paginated.prototype[name])
+  }
+
+  return Paginated
 }
